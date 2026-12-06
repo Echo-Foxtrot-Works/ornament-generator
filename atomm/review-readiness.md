@@ -4,9 +4,7 @@ Checked against the self-check in Atomm's [design.md](https://dev.atomm.com/desi
 
 ## Blocking
 
-| Requirement | Status |
-| --- | --- |
-| Real courses load reliably | **Not reliable.** The course API is live at `https://ornaments.echofoxtrot.works` and search works, but layouts come from public Overpass servers, which were all failing on 2026-12-06. A reviewer who picks a real course may get "the map data service is busy". Invented courses always work. See `workers/course-api/README.md`. |
+Nothing known. The items under "Not yet checked" could still turn something up.
 
 ## Met, and how it was checked
 
@@ -24,6 +22,7 @@ Checked against the self-check in Atomm's [design.md](https://dev.atomm.com/desi
 | Every user-visible string in all 18 platform languages | 99 studio strings and 22 golf-module strings, each in 18 languages. Tests fail on a missing message, a changed placeholder or English left in place. With the pseudo-language on, a scan of the 2D, 3D and Export views and the Tips found no interface text that bypassed the catalogue. **The translations are machine-written and unreviewed.** The engraved caption, file names and the README in a download stay English. |
 | Language follows the platform | `atomm.app.getLocale()` is read before the studio renders. SDK 1.2.0 loaded outside the platform has no `app`, so this path is covered by unit tests of the locale mapping only, not seen running inside Atomm. |
 | Right-to-left | None of the 18 languages is right-to-left, and the platform does not set `dir`. The stylesheets use logical properties; mirrored layout has not been looked at. |
+| Real courses load | Layouts come from Overpass, with OpenStreetMap's own API as a fallback and a shared 90-day store. Checked live on 2026-12-06 with every Overpass server down: a course never loaded before took 3 to 9 s, a repeat 0.25 s. Search is restricted to golf courses. Some courses have no hole-by-hole layout in OpenStreetMap; the studio says so. |
 | Course API reachable from the platform | Deployed; the package is built with `VITE_COURSE_API_URL=https://ornaments.echofoxtrot.works`, and the API answers `https://www.atomm.com` with the CORS header (checked with a request carrying that Origin) and refuses other origins. Not yet called from inside Atomm. |
 | Each part has one root-level `<g>` | One named group per piece; unit tests. |
 | Tips is a native dialog, one slide at a time | Six slides whose pictures are the ornament and cut file on screen. Looked at in a browser. |

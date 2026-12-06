@@ -68,7 +68,7 @@ A test builds every hole of several seeded courses on every frame shape and requ
 
 `source/osm.ts` builds the same `HoleModel` from OpenStreetMap. A hole there is a line from tee to green (`golf=hole`, with `ref` and `par`); the tee, fairway, green and hazards are separate areas with no link to their hole, so each area goes to the hole it lies nearest, within a reach. A hole with no green mapped gets a stand-in. A course with no `golf=hole` lines cannot be built, and the parser says so; many courses are mapped only as an outline.
 
-The data arrives through the course API (`workers/course-api`, see its README): a cached front for Nominatim (search) and Overpass (layout). It passes Overpass's elements through untouched, so the parser can change without flushing a cache.
+The data arrives through the course API (`workers/course-api`, see its README): Nominatim for search; for layout Overpass, with OpenStreetMap's own API as the fallback, and a shared store so each course is fetched once. Whatever the source, it hands on elements in Overpass's shape, so the parser can change without flushing a cache.
 
 ## Coordinates
 
@@ -158,12 +158,11 @@ Known gaps in what is built:
 - Planning runs on the main thread (about 15 ms a hole). The studio spreads the set strip over ticks; a Web Worker is the real fix.
 - The project is saved into the export package but cannot be loaded back yet.
 - The translations have not been reviewed by native speakers, and the README inside a download is English only.
-- Real-course layouts depend on public map services that are often overloaded or down (see the course API's README). Search and invented courses do not.
+- A few real holes come out with a `detached` or `unsupported` warning (Torrey Pines South 1 and 7, Pebble Beach 6 and 7): a fairway fragment that does not reach the line of play, or a hole too short for its enlarged green. The ornament is still one piece; the composition could handle these better.
 - Sheet packing is by rows. Round ornaments waste the corners; a nesting solver would fit more per sheet.
 - OpenStreetMap multipolygons are read by their closed outer rings only. Holes that share a fairway (as on links courses) get the fairway on one of them.
 
 Not built yet, in order of what blocks an Atomm submission:
 
-1. Making real-course loads dependable (a durable store for fetched courses, or another data source).
-2. Listing media, and a test cut.
-3. A native-speaker read of the translations, at least for the larger markets.
+1. Listing media, and a test cut.
+2. A native-speaker read of the translations, at least for the larger markets.

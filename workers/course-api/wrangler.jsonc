@@ -25,9 +25,14 @@
     "NOMINATIM_ORIGIN": "https://nominatim.openstreetmap.org",
     // Tried in order; the later ones are fallbacks for when the first is overloaded.
     "OVERPASS_URLS": "https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter",
-    // Both services ask automated clients to say who they are and where to find them.
+    // OpenStreetMap's own API: the fallback when no Overpass server answers.
+    "OSM_API_ORIGIN": "https://api.openstreetmap.org",
+    // Every service asks automated clients to say who they are and where to find them.
     "UPSTREAM_USER_AGENT": "ornament-generator/0.1 (+https://ornaments.echofoxtrot.works)"
   },
+  // Fetched courses, shared by every Cloudflare location and kept for 90 days,
+  // so a course is fetched from the map services once however many people open it.
+  "kv_namespaces": [{ "binding": "COURSES", "id": "2c14fc271bb74040a0c37330204fdc50" }],
   // Per Cloudflare location, keyed by client address. The edge cache is what
   // keeps load off the map services; this stops one client hammering uncached
   // paths. TopoStack's limiters in this account use ids 1001 to 1022.
