@@ -45,8 +45,14 @@ export async function setLocale(code: string | null | undefined): Promise<string
   pseudo = code === PSEUDO_LOCALE;
   locale = supportedLocale(code) ?? "en";
   const load = catalogs[`./messages/${locale}.json`];
-  // A key a translation lacks keeps its English text; the catalogue test fails the build first.
-  catalog = load ? { ...en, ...(await load()) } : en;
+  try {
+    // A key a translation lacks keeps its English text; the catalogue test fails the build first.
+    catalog = load ? { ...en, ...(await load()) } : en;
+  } catch {
+    // The language file did not arrive (offline, or a deploy replaced it mid-visit). English beats a blank page.
+    locale = "en";
+    catalog = en;
+  }
   return pseudo ? PSEUDO_LOCALE : locale;
 }
 
@@ -81,10 +87,13 @@ export async function detectLocale(onPlatform: boolean, wait = 2_000): Promise<s
       const app = window.atomm?.app;
       if (app) {
         try {
-          return await app.getLocale();
+          // The SDK can exist before its host answers; a call that never settles must not hold the page up.
+          const answer = await Promise.race([app.getLocale(), new Promise<undefined>((resolve) => window.setTimeout(resolve, Math.max(0, deadline - Date.now())))]);
+          if (answer) return answer;
         } catch {
-          break;
+          // Fall through to the browser's language.
         }
+        break;
       }
       await new Promise((resolve) => window.setTimeout(resolve, 50));
     }

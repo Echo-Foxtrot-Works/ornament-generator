@@ -36,7 +36,7 @@ How to use it
 1. Search for a course, or keep the invented one
 2. Pick a hole and adjust the shape and size
 3. Check the 3D view, then export
-4. Cut the red lines, score the blue lines, engrave the black areas
+4. Cut the red lines, score the blue lines, engrave the blue-filled areas
 5. Glue the frame to the back plate, then the small pieces inside their scored outlines
 
 Materials

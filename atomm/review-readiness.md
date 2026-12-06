@@ -4,7 +4,18 @@ Checked against the self-check in Atomm's [design.md](https://dev.atomm.com/desi
 
 ## Blocking
 
-Nothing known. The items under "Not yet checked" could still turn something up.
+An audit against design.md on 2026-12-06 found rules this studio does not meet. None is fixed yet:
+
+- Some controls are off the size rules: search results can be 48 px tall, and one input, one select and the search box are wider than the standard 92 and 110 px.
+- A course load takes seconds and shows no stage, number or Cancel in the preview.
+- Zoom has no wheel or pinch, the readout opens no menu, and the icon buttons have no tooltips.
+- Number fields do not support drag or Shift and Alt stepping.
+- The Export view draws a fifth overlay on the canvas (the file facts), and the parameters header holds a summary where the template has the unit toggle.
+- Messages do not use the platform's alert pattern (tint, icon, red for errors).
+- The Tips dialog nests two scrolling areas.
+- The hole list is marked up as a listbox but has 36 tab stops and no arrow keys.
+
+Earlier versions of this page said "nothing known" here and marked several rows below as met on thin evidence. Rows below have not all been re-examined.
 
 ## Met, and how it was checked
 
@@ -17,7 +28,7 @@ Nothing known. The items under "Not yet checked" could still turn something up.
 | One control per value | Numbers are a single field. An unusable number stays visible with the reason beside it and changes nothing. |
 | `data-atomm-export-button` exists and the `export` hook is registered | Loaded the built package in a browser: SDK 1.2.0 drew its button in the slot, `atomm.lifecycle.list()` returned `["export"]`, and the button's menu offered Download and Open in Studio. Neither was chosen, so the hand-off itself is covered only by the bridge's unit tests. |
 | Export files are 1:1 in mm with a mm viewBox | `ornamentSvg` and `materialSheets`; unit tests. |
-| Processing colours follow the export colour spec | Cut `#FE0002`, score and engrave `#2366FF`, engrave fill `#000000`, on every leaf shape. |
+| Processing colours follow the export colour spec | Red stroke `#FE0002` cuts, blue stroke `#2366FF` scores, blue fill `#2366FF` engraves, on every leaf shape. A unit test fails if any other colour appears in an export. Until 2026-12-06 fills were black, which the spec files under "Other vector"; a review against the spec caught it. |
 | Exported text needs no font | Captions are letter outlines (Lora, OFL), added as engraved fills. A unit test fails if `<text>` or `font-family` appears in an export; checked on a real export in a browser too. Latin scripts only: other characters are left out with a warning. |
 | Every user-visible string in all 18 platform languages | 99 studio strings and 22 golf-module strings, each in 18 languages. Tests fail on a missing message, a changed placeholder or English left in place. With the pseudo-language on, a scan of the 2D, 3D and Export views and the Tips found no interface text that bypassed the catalogue. **The translations are machine-written and unreviewed.** The engraved caption, file names and the README in a download stay English. |
 | Language follows the platform | `atomm.app.getLocale()` is read before the studio renders. SDK 1.2.0 loaded outside the platform has no `app`, so this path is covered by unit tests of the locale mapping only, not seen running inside Atomm. |

@@ -1,8 +1,7 @@
 /* The studio's own additions to Atomm's stylesheet (lib/atomm/atomm-design.css,
  * vendored and not ours to edit). Everything here uses the platform's tokens:
- * no raw colours, control heights of 24/28/32/40, radii of 4/6/8/12. The two
- * exceptions are the processing colours in the Export legend, which are part
- * of the file format, and preview colours, which come from a palette. */
+ * no raw colours. The Export legend's swatches take the file format's own
+ * processing colours from core, and preview colours come from a palette. */
 .atomm-workbench.atomm-workbench {
   /* The platform gives the studio a region; standalone, that region is the window. */
   height: 100dvh;
@@ -68,6 +67,8 @@
   .export-facts strong { color: var(--color-text-primary); font: var(--font-12-medium); }
   .export-facts .legend { display: flex; align-items: center; gap: var(--space-75); color: var(--color-text-primary); }
   .export-facts .legend i { width: 12px; height: 12px; border-radius: var(--radius-small); }
+  /* A cut or a score is a line, an engraving a filled area: the swatches say so, since score and engrave share a colour. */
+  .export-facts .legend i.line { height: 0; border-top: 2px solid currentColor; border-radius: 0; }
   .export-facts .legend i:not(:first-child) { margin-inline-start: var(--space-100); }
   .export-facts summary { min-height: var(--control-mini); cursor: pointer; }
   .export-facts ul { display: flex; flex-direction: column; gap: 2px; margin: var(--space-75) 0 0; padding: 0; list-style: none; color: var(--color-text-secondary); }

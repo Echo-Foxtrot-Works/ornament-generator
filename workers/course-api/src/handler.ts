@@ -1,17 +1,23 @@
 /**
  * The course API: finds golf courses and returns their OpenStreetMap layout.
  *
- * It is a thin, cached front for two public services, so the browser never
- * talks to them directly: Nominatim (search by name) and Overpass (a course's
- * `golf=*` features). It does not interpret the layout; the golf module's
- * parser does, so a parser fix needs no cache flush here.
+ * It is a cached front for public map services, so the browser never talks to
+ * them directly: Nominatim (search by name), Overpass (a course's `golf=*`
+ * features) and, when no Overpass server answers, OpenStreetMap's own API.
+ * It does not interpret the layout; the golf module's parser does, so a parser
+ * fix needs no cache flush here.
+ *
+ * The services are free and run by volunteers. Much of this file exists so
+ * that an anonymous caller cannot use this Worker to load them: what a request
+ * may ask for is narrow, what is read back is capped, and both answers and
+ * failures are remembered.
  */
 
 export interface Env {
   ALLOWED_ORIGINS: string;
   ALLOWED_ORIGIN_SUFFIXES: string;
   NOMINATIM_ORIGIN: string;
-  /** Overpass interpreter endpoints, comma-separated. Tried in order until one answers. */
+  /** Overpass interpreter endpoints, comma-separated. All are asked at once; the first usable answer wins. */
   OVERPASS_URLS: string;
   /** OpenStreetMap's own API: the fallback when no Overpass server answers. */
   OSM_API_ORIGIN: string;
@@ -44,24 +50,37 @@ export interface CourseResult {
 const SEARCH_TTL_S = 86_400;
 const COURSE_TTL_S = 7 * 86_400;
 const BROWSER_TTL_S = 3_600;
-// Per attempt. A loaded Overpass server queues a request rather than refusing it, so give up and try the next.
 /** How long a course stays in the shared store. Layouts change rarely; this bounds how stale one can get. */
 const COURSE_STORE_TTL_S = 90 * 86_400;
+/** The same, for a course that came from the fallback: good enough to use, worth refetching sooner. */
+const FALLBACK_STORE_TTL_S = 7 * 86_400;
+/** A course with no golf features inside it may simply not be mapped yet, or the answer may have been cut short. */
+const EMPTY_COURSE_TTL_S = 3_600;
+/** How long "there is no such course" is remembered, so a wrong id costs the map services one round, not one per request. */
+const NOT_FOUND_TTL_S = 86_400;
+/** How long "the map services are down" is remembered. Short: long enough to stop a retry storm, not to outlast the outage. */
+const BUSY_TTL_S = 60;
 const UPSTREAM_TIMEOUT_MS = 20_000;
 // Every Overpass server is asked at once, and a loaded one queues a request
 // rather than refusing it, so none is waited on for long before the fallback.
 const OVERPASS_TIMEOUT_MS = 6_000;
 const MAX_COURSE_BYTES = 6_000_000;
 /** A course's surroundings from the OpenStreetMap API: everything mapped in its bounding box. */
-const MAX_AREA_BYTES = 40_000_000;
+const MAX_AREA_BYTES = 25_000_000;
+const MAX_SEARCH_BYTES = 2_000_000;
 /** In square degrees. The largest resorts are a few thousandths; this only stops a mis-tagged giant. */
 const MAX_COURSE_AREA = 0.02;
 // Bump when the shape of a cached body changes.
-const CACHE_VERSION = "v2";
+const CACHE_VERSION = "v3";
 
 class HttpError extends Error {
-  /** `upstreamStatus` is what the map service answered, when the error comes from one. */
-  constructor(readonly status: number, message: string, readonly upstreamStatus?: number) {
+  /**
+   * `upstreamStatus` is what the map service answered, when the error comes from one.
+   * `final` marks an answer about the request itself ("that is not a golf course"),
+   * which no other server would answer differently. Everything else is one
+   * server's trouble, and the next source should be tried.
+   */
+  constructor(readonly status: number, message: string, readonly upstreamStatus?: number, readonly final = false) {
     super(message);
   }
 }
@@ -95,16 +114,56 @@ function withCors(response: Response, origin: string | undefined): Response {
   return new Response(response.body, { status: response.status, headers });
 }
 
-async function upstream(deps: Deps, env: Env, url: string, init: RequestInit = {}, timeoutMs = UPSTREAM_TIMEOUT_MS): Promise<Response> {
+async function upstream(deps: Deps, env: Env, url: string, init: RequestInit = {}, timeoutMs = UPSTREAM_TIMEOUT_MS, cancel?: AbortSignal): Promise<Response> {
   let response: Response;
   try {
-    response = await deps.fetch(url, { ...init, headers: { ...init.headers, "user-agent": env.UPSTREAM_USER_AGENT, accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
+    const signal = cancel ? AbortSignal.any([AbortSignal.timeout(timeoutMs), cancel]) : AbortSignal.timeout(timeoutMs);
+    response = await deps.fetch(url, { ...init, headers: { ...init.headers, "user-agent": env.UPSTREAM_USER_AGENT, accept: "application/json" }, signal });
   } catch {
     throw new HttpError(503, BUSY);
   }
   // Both services answer 429 or 504 under load; anything else unexpected is theirs to explain, not ours to relay.
   if (!response.ok) throw new HttpError(response.status === 429 || response.status >= 500 ? 503 : 502, BUSY, response.status);
   return response;
+}
+
+/**
+ * A response body as text, read no further than `limit` bytes. A body larger
+ * than that is abandoned mid-stream rather than buffered: a caller must not be
+ * able to make this Worker pull tens of megabytes out of a volunteer-run server.
+ */
+async function readCapped(response: Response, limit: number, tooLarge: HttpError): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) {
+        await reader.cancel().catch(() => undefined);
+        throw tooLarge;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch (error) {
+    if (error === tooLarge) throw error;
+    // The connection dropped or timed out part-way through the body.
+    throw new HttpError(503, BUSY);
+  }
+  return text + decoder.decode();
+}
+
+/** JSON from a map service. A body that is not JSON is a server in trouble, however it labelled the response. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new HttpError(503, BUSY);
+  }
 }
 
 interface NominatimPlace {
@@ -118,8 +177,10 @@ interface NominatimPlace {
 
 async function nominatim(deps: Deps, env: Env, query: string): Promise<CourseResult[]> {
   const url = `${env.NOMINATIM_ORIGIN}/search?format=jsonv2&limit=20&q=${encodeURIComponent(query)}`;
-  const places: unknown = await (await upstream(deps, env, url, { headers: { "accept-language": "en" } })).json().catch(() => []);
-  return (Array.isArray(places) ? (places as NominatimPlace[]) : []).flatMap((place): CourseResult[] => {
+  const places = parseJson(await readCapped(await upstream(deps, env, url, { headers: { "accept-language": "en" } }), MAX_SEARCH_BYTES, new HttpError(503, BUSY)));
+  // A rate-limit or error page is not "no results": saying so would be cached as the answer for a day.
+  if (!Array.isArray(places)) throw new HttpError(503, BUSY);
+  return (places as NominatimPlace[]).flatMap((place): CourseResult[] => {
     if (place?.category !== "leisure" || place.type !== "golf_course") return [];
     // A course mapped as a single point has no area to look for holes in.
     if (place.osm_type !== "way" && place.osm_type !== "relation") return [];
@@ -153,25 +214,20 @@ const TOO_LARGE = "That course's map data is too large to load.";
 
 type CourseData = { elements: unknown[] };
 
-/** A course's golf features from one Overpass server. Rejects if the server is unusable; throws 404 or 502 if the answer is final. */
-async function fromOverpass(deps: Deps, env: Env, endpoint: string, type: "way" | "relation", id: string): Promise<CourseData> {
-  // The course itself first, then everything tagged golf=* inside it, with geometry.
-  const query = `[out:json][timeout:25];${type}(${id})->.course;.course out tags center;.course map_to_area->.a;nwr(area.a)[golf];out tags geom;`;
-  const response = await upstream(deps, env, endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `data=${encodeURIComponent(query)}` }, OVERPASS_TIMEOUT_MS);
-  const text = await response.text();
-  if (text.length > MAX_COURSE_BYTES) throw new HttpError(502, TOO_LARGE);
-  let parsed: { elements?: unknown };
-  try {
-    parsed = JSON.parse(text) as { elements?: unknown };
-  } catch {
-    // Overpass reports overload or a broken database as an HTML or XML page, sometimes with a 200 status.
-    throw new HttpError(503, BUSY);
-  }
+/** A course's golf features from one Overpass server. Rejects when the server gives nothing usable. */
+async function fromOverpass(deps: Deps, env: Env, endpoint: string, type: "way" | "relation", id: string, cancel: AbortSignal): Promise<CourseData> {
+  // The element only if it is a golf course, then everything tagged golf=* inside it, with geometry.
+  // The tag test is in the query, so an id that is a country or a forest costs the server a lookup, not a search of its area.
+  const query = `[out:json][timeout:25];${type}(${id})[leisure=golf_course]->.course;.course out tags center;.course map_to_area->.a;nwr(area.a)[golf];out tags geom;`;
+  const response = await upstream(deps, env, endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `data=${encodeURIComponent(query)}` }, OVERPASS_TIMEOUT_MS, cancel);
+  // Overpass reports overload or a broken database as an HTML or XML page, sometimes with a 200 status.
+  const parsed = parseJson(await readCapped(response, MAX_COURSE_BYTES, new HttpError(502, TOO_LARGE, undefined, true))) as { elements?: unknown; remark?: unknown };
+  // A query that ran out of time or memory still answers 200, with what it had so far and a remark saying so.
+  if (typeof parsed.remark === "string" && /error|timed out|memory/i.test(parsed.remark)) throw new HttpError(503, BUSY);
   const elements = (Array.isArray(parsed.elements) ? parsed.elements : []) as OverpassElement[];
-  // An empty answer is what a lagging or half-loaded mirror gives for an id it does not have: not an answer to trust.
-  if (!elements.length) throw new HttpError(503, BUSY);
-  // Only ever a golf course: this must not become a way to pull arbitrary areas out of Overpass.
-  if (elements[0]?.tags?.leisure !== "golf_course") throw new HttpError(404, NOT_A_COURSE);
+  // Nothing back means "no golf course with that id here", which a lagging mirror also says of a course
+  // it has not caught up with. OpenStreetMap's own API is the one that knows, so this is not a final answer.
+  if (elements[0]?.tags?.leisure !== "golf_course") throw new HttpError(503, BUSY);
   return {
     elements: elements.map((element) => ({
       type: element.type,
@@ -200,14 +256,7 @@ interface OsmElement {
 }
 
 async function osmJson(deps: Deps, env: Env, url: string): Promise<OsmElement[]> {
-  const text = await (await upstream(deps, env, url)).text();
-  if (text.length > MAX_AREA_BYTES) throw new HttpError(502, TOO_LARGE);
-  let parsed: { elements?: unknown };
-  try {
-    parsed = JSON.parse(text) as { elements?: unknown };
-  } catch {
-    throw new HttpError(503, BUSY);
-  }
+  const parsed = parseJson(await readCapped(await upstream(deps, env, url), MAX_AREA_BYTES, new HttpError(502, TOO_LARGE, undefined, true))) as { elements?: unknown };
   return (Array.isArray(parsed.elements) ? parsed.elements : []).filter((element): element is OsmElement => typeof element === "object" && element !== null);
 }
 
@@ -231,22 +280,31 @@ function geometryReader(elements: OsmElement[]) {
  * often holds the neighbouring courses' holes too.
  */
 async function fromOsmApi(deps: Deps, env: Env, type: "way" | "relation", id: string): Promise<CourseData> {
-  const own = await osmJson(deps, env, `${env.OSM_API_ORIGIN}/api/0.6/${type}/${id}/full.json`).catch((error: unknown) => {
+  const notACourse = () => new HttpError(404, NOT_A_COURSE, undefined, true);
+  // The element alone first: a few hundred bytes that say whether it is a golf course. Only then its
+  // full outline, which for an id that is really a country would be the whole border.
+  const [self] = await osmJson(deps, env, `${env.OSM_API_ORIGIN}/api/0.6/${type}/${id}.json`).catch((error: unknown) => {
     // 404: no such element. 410: it was deleted. Either way it is not a course, and not the service's fault.
-    if (error instanceof HttpError && (error.upstreamStatus === 404 || error.upstreamStatus === 410)) throw new HttpError(404, NOT_A_COURSE);
+    if (error instanceof HttpError && (error.upstreamStatus === 404 || error.upstreamStatus === 410)) throw notACourse();
     throw error;
   });
-  const course = own.find((element) => element.type === type && element.id === Number(id));
-  if (course?.tags?.leisure !== "golf_course") throw new HttpError(404, NOT_A_COURSE);
+  if (self?.tags?.leisure !== "golf_course") throw notACourse();
+  const own = await osmJson(deps, env, `${env.OSM_API_ORIGIN}/api/0.6/${type}/${id}/full.json`);
+  const course = own.find((element) => element.type === type && element.id === Number(id)) ?? self;
 
   const outline = geometryReader(own);
   const rings = type === "way" ? [outline.ofWay(course)] : (course.members ?? []).filter((member) => member.type === "way").map((member) => outline.ofWay(outline.way(member.ref)));
   // Every edge of the outline, outer and inner rings alike: an even-odd ray cast over them treats an inner ring as a hole.
   const edges = rings.flatMap((ring) => ring.slice(1).map((to, index) => [ring[index]!, to] as const));
-  if (!edges.length) throw new HttpError(404, NOT_A_COURSE);
-  const points = edges.flat();
-  const box = { west: Math.min(...points.map((point) => point.lon)), south: Math.min(...points.map((point) => point.lat)), east: Math.max(...points.map((point) => point.lon)), north: Math.max(...points.map((point) => point.lat)) };
-  if ((box.east - box.west) * (box.north - box.south) > MAX_COURSE_AREA) throw new HttpError(502, TOO_LARGE);
+  if (!edges.length) throw notACourse();
+  const box = { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity };
+  for (const point of edges.flat()) {
+    box.west = Math.min(box.west, point.lon);
+    box.east = Math.max(box.east, point.lon);
+    box.south = Math.min(box.south, point.lat);
+    box.north = Math.max(box.north, point.lat);
+  }
+  if ((box.east - box.west) * (box.north - box.south) > MAX_COURSE_AREA) throw new HttpError(502, TOO_LARGE, undefined, true);
 
   const inside = (point: LatLon) => {
     let crossings = 0;
@@ -258,7 +316,7 @@ async function fromOsmApi(deps: Deps, env: Env, type: "way" | "relation", id: st
   // A feature belongs to the course when most of it does: its two ends and its middle are sampled.
   const belongs = (geometry: LatLon[]) => geometry.length >= 2 && [geometry[0]!, geometry[geometry.length >> 1]!, geometry.at(-1)!].filter(inside).length >= 2;
 
-  const area = await osmJson(deps, env, `${env.OSM_API_ORIGIN}/api/0.6/map.json?bbox=${box.west},${box.south},${box.east},${box.north}`);
+  const area = await osmJson(deps, env, `${env.OSM_API_ORIGIN}/api/0.6/map.json?bbox=${[box.west, box.south, box.east, box.north].map((degrees) => degrees.toFixed(7)).join(",")}`);
   const around = geometryReader(area);
   const features = area.flatMap((element): unknown[] => {
     if (!element.tags?.golf) return [];
@@ -276,36 +334,65 @@ async function fromOsmApi(deps: Deps, env: Env, type: "way" | "relation", id: st
 }
 
 /**
- * A course's golf features. Every Overpass server is asked at once and the
- * first usable answer wins: the public servers are often overloaded or broken
- * one at a time, and waiting on each in turn made a failure take a minute.
- * When none answers, OpenStreetMap's own API does. It comes second because it
- * is meant for editors, and a read through it downloads the whole neighbourhood.
+ * A course's golf features, and where they came from. Every Overpass server
+ * is asked at once and the first usable answer wins: the public servers are
+ * often overloaded or broken one at a time, and waiting on each in turn made
+ * a failure take a minute. The losers are cancelled. When none answers,
+ * OpenStreetMap's own API does. It comes second because it is meant for
+ * editors, and a read through it downloads the whole neighbourhood.
  */
-async function course(deps: Deps, env: Env, type: "way" | "relation", id: string): Promise<CourseData> {
+async function course(deps: Deps, env: Env, type: "way" | "relation", id: string): Promise<{ data: CourseData; source: "overpass" | "osm" }> {
   const endpoints = env.OVERPASS_URLS.split(",").map((entry) => entry.trim()).filter(Boolean);
+  const race = new AbortController();
   try {
-    return await Promise.any(endpoints.map((endpoint) => fromOverpass(deps, env, endpoint, type, id)));
+    return { data: await Promise.any(endpoints.map((endpoint) => fromOverpass(deps, env, endpoint, type, id, race.signal))), source: "overpass" };
   } catch (error) {
-    // A server that answered "not a golf course" or "too large" has answered; only unusable servers lead to the fallback.
-    const final = (error instanceof AggregateError ? (error.errors as unknown[]) : [error]).find((reason) => reason instanceof HttpError && reason.status !== 503);
+    // Only an answer about the request itself stops here. A server that refused, blocked us or
+    // sent rubbish is that server's trouble, whatever status it used, and leads to the fallback.
+    const final = (error instanceof AggregateError ? (error.errors as unknown[]) : [error]).find((reason) => reason instanceof HttpError && reason.final);
     if (final) throw final;
+  } finally {
+    race.abort();
   }
-  return fromOsmApi(deps, env, type, id);
+  return { data: await fromOsmApi(deps, env, type, id), source: "osm" };
+}
+
+/** How long to keep a fetched course, by how much it can be trusted. */
+function coursePolicy(fetched: { data: CourseData; source: "overpass" | "osm" }): Kept {
+  // The first element is the course itself. With nothing else, do not let "no holes" stand for three months.
+  if (fetched.data.elements.length <= 1) return { value: fetched.data, edgeTtl: EMPTY_COURSE_TTL_S };
+  return { value: fetched.data, edgeTtl: COURSE_TTL_S, storeTtl: fetched.source === "overpass" ? COURSE_STORE_TTL_S : FALLBACK_STORE_TTL_S };
 }
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 
+/** An answer, and how long each cache may keep it. Without `storeTtl` it stays out of the shared store. */
+interface Kept {
+  value: unknown;
+  edgeTtl: number;
+  storeTtl?: number;
+}
+
+/** Marks an edge-cache entry that remembers a failure, so the failure is replayed instead of repeated. */
+const FAILURE_HEADER = "x-course-api-failure";
+
 /**
  * Serves `load()` from a cache when it can. The edge cache is tried first: it
- * is fastest, but each Cloudflare location has its own. With `storeTtl` the
- * shared store is tried next, and a fresh answer is written to both.
+ * is fastest, but each Cloudflare location has its own. With `shared` the
+ * store every location shares is tried next. A fresh answer is written to
+ * each for as long as `load` says. With `rememberFailures`, "no such course"
+ * and "the services are down" are kept at the edge too, briefly, so that a
+ * request which costs several upstream calls cannot be repeated at will.
  */
-async function cached(deps: Deps, key: string, ttl: number, load: () => Promise<unknown>, storeTtl?: number): Promise<Response> {
+async function cached(deps: Deps, key: string, load: () => Promise<Kept>, options: { shared?: boolean; rememberFailures?: boolean } = {}): Promise<Response> {
   const cacheKey = `https://course-api.cache/${CACHE_VERSION}/${key}`;
   const storeKey = `${CACHE_VERSION}/${key}`;
   const hit = await deps.cache?.match(cacheKey);
-  if (hit) return hit;
+  if (hit) {
+    const failure = Number(hit.headers.get(FAILURE_HEADER));
+    if (!failure) return hit;
+    throw new HttpError(failure, ((await hit.json()) as { error: string }).error);
+  }
 
   const later = (work: Promise<unknown> | undefined) => {
     // A failed write only costs a refetch later; it must not fail the request that has its answer.
@@ -313,16 +400,32 @@ async function cached(deps: Deps, key: string, ttl: number, load: () => Promise<
     if (settled && deps.defer) deps.defer(settled);
     return deps.defer ? undefined : settled;
   };
-  const toEdge = (body: string) => later(deps.cache?.put(cacheKey, new Response(body, { headers: { ...JSON_HEADERS, "cache-control": `public, max-age=${ttl}` } })));
+  const toEdge = (body: string, ttl: number, extra: Record<string, string> = {}) => later(deps.cache?.put(cacheKey, new Response(body, { headers: { ...JSON_HEADERS, ...extra, "cache-control": `public, max-age=${ttl}` } })));
 
-  const kept = storeTtl ? await deps.store?.get(storeKey).catch(() => null) : null;
+  const kept = options.shared ? await deps.store?.get(storeKey).catch(() => null) : null;
   if (kept) {
-    await toEdge(kept);
+    await toEdge(kept, COURSE_TTL_S);
     return new Response(kept, { headers: JSON_HEADERS });
   }
-  const body = JSON.stringify(await load());
-  await Promise.all([toEdge(body), storeTtl ? later(deps.store?.put(storeKey, body, storeTtl)) : undefined]);
+  let fresh: Kept;
+  try {
+    fresh = await load();
+  } catch (error) {
+    if (options.rememberFailures && error instanceof HttpError) {
+      const ttl = error.final && error.status === 404 ? NOT_FOUND_TTL_S : error.status === 503 ? BUSY_TTL_S : 0;
+      if (ttl) await toEdge(JSON.stringify({ error: error.message }), ttl, { [FAILURE_HEADER]: String(error.status) });
+    }
+    throw error;
+  }
+  const body = JSON.stringify(fresh.value);
+  await Promise.all([toEdge(body, fresh.edgeTtl), options.shared && fresh.storeTtl ? later(deps.store?.put(storeKey, body, fresh.storeTtl)) : undefined]);
   return new Response(body, { headers: JSON_HEADERS });
+}
+
+/** The key one client is limited under. An IPv6 customer holds a whole /64, so the limit goes on that, not on one address of it. */
+function clientKey(request: Request): string {
+  const address = request.headers.get("cf-connecting-ip") ?? "unknown";
+  return address.includes(":") ? address.split(":").slice(0, 4).join(":") : address;
 }
 
 async function route(request: Request, env: Env, deps: Deps): Promise<Response> {
@@ -331,7 +434,7 @@ async function route(request: Request, env: Env, deps: Deps): Promise<Response> 
   if (request.method !== "GET") throw new HttpError(405, "Only GET is supported.");
 
   if (env.REQUEST_LIMITER) {
-    const { success } = await env.REQUEST_LIMITER.limit({ key: request.headers.get("cf-connecting-ip") ?? "unknown" });
+    const { success } = await env.REQUEST_LIMITER.limit({ key: clientKey(request) });
     if (!success) throw new HttpError(429, "Too many requests. Please wait a minute.");
   }
 
@@ -339,12 +442,13 @@ async function route(request: Request, env: Env, deps: Deps): Promise<Response> 
   if (url.pathname === "/v1/courses/search") {
     const query = (url.searchParams.get("q") ?? "").trim().replace(/\s+/g, " ");
     if (query.length < 3 || query.length > 80) throw new HttpError(400, "Search for a course by name, using 3 to 80 characters.");
-    response = await cached(deps, `search/${encodeURIComponent(query.toLowerCase())}`, SEARCH_TTL_S, () => search(deps, env, query));
+    response = await cached(deps, `search/${encodeURIComponent(query.toLowerCase())}`, async () => ({ value: await search(deps, env, query), edgeTtl: SEARCH_TTL_S }));
   }
-  const match = /^\/v1\/courses\/(way|relation)\/(\d{1,12})$/.exec(url.pathname);
+  // No leading zeros: "42" and "042" are one course and must be one cache entry.
+  const match = /^\/v1\/courses\/(way|relation)\/([1-9]\d{0,11})$/.exec(url.pathname);
   if (match) {
     const [, type, id] = match as unknown as [string, "way" | "relation", string];
-    response = await cached(deps, `course/${type}/${id}`, COURSE_TTL_S, () => course(deps, env, type, id), COURSE_STORE_TTL_S);
+    response = await cached(deps, `course/${type}/${id}`, async () => coursePolicy(await course(deps, env, type, id)), { shared: true, rememberFailures: true });
   }
   if (!response) throw new HttpError(404, "Not found.");
 

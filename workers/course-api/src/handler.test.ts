@@ -89,6 +89,14 @@ describe("search", () => {
     expect(again.headers.get("cache-control")).toBe("public, max-age=3600");
   });
 
+  it("does not mistake a rate-limit page for no results, or cache it", async () => {
+    const { deps, store } = world(() => new Response("<html>rate limited</html>", { status: 200 }));
+    expect((await handle(get("/v1/courses/search?q=pine+hollow"), env, deps)).status).toBe(503);
+    const object = world(() => Response.json({ error: "Too many requests" }));
+    expect((await handle(get("/v1/courses/search?q=pine+hollow"), env, object.deps)).status).toBe(503);
+    expect(store.size + object.store.size).toBe(0);
+  });
+
   it.each(["", "ab", "x".repeat(81)])("rejects the query %j without calling out", async (query) => {
     const { deps, calls } = world(() => Response.json([]));
     const response = await handle(get(`/v1/courses/search?q=${encodeURIComponent(query)}`), env, deps);
@@ -122,7 +130,8 @@ describe("course", () => {
     });
     expect(calls[0]!.init?.method).toBe("POST");
     const query = new URLSearchParams(calls[0]!.init?.body as string).get("data")!;
-    expect(query).toContain("way(42)->.course;");
+    // The golf test is in the query itself, so a non-course id costs the server a lookup, not an area search.
+    expect(query).toContain("way(42)[leisure=golf_course]->.course;");
     expect(query).toContain("nwr(area.a)[golf];out tags geom;");
   });
 
@@ -132,15 +141,60 @@ describe("course", () => {
     expect(hosts(calls)).toEqual(["mirror.test", "overpass.test"]);
   });
 
-  it("refuses an id that is not a golf course, without trying anywhere else", async () => {
-    const { deps, calls, store, kept } = world(() => Response.json({ elements: [{ type: "way", id: 42, tags: { landuse: "forest" } }] }));
+  it("lets OpenStreetMap decide that an id is not a golf course, and remembers the answer", async () => {
+    // Overpass finds nothing for it; that alone could be a mirror that has not caught up.
+    const { deps, calls, store, kept } = world(({ url }) => (url.includes("osm.test") ? Response.json({ elements: [{ type: "way", id: 42, tags: { landuse: "forest" } }] }) : Response.json({ elements: [] })));
     const response = await handle(get("/v1/courses/way/42"), env, deps);
     expect(response.status).toBe(404);
-    expect(hosts(calls)).not.toContain("osm.test");
-    expect(store.size + kept.size).toBe(0);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    // Only the element itself was fetched, never its outline or its surroundings.
+    expect(calls.map((call) => call.url).filter((url) => url.includes("osm.test"))).toEqual(["https://osm.test/api/0.6/way/42.json"]);
+    expect(kept.size).toBe(0);
+    // Asked again, it answers from memory: a wrong id cannot be used to send the map services work.
+    const before = calls.length;
+    const again = await handle(get("/v1/courses/way/42"), env, deps);
+    expect(again.status).toBe(404);
+    expect((await body(again)).error).toMatch(/No golf course/);
+    expect(calls).toHaveLength(before);
+    expect([...store.values()][0]!.headers.get("cache-control")).toBe("public, max-age=86400");
   });
 
-  it.each(["/v1/courses/node/42", "/v1/courses/way/42abc", "/v1/courses/way/1234567890123", "/v1/courses/way/42/extra", "/v1/other"])("has nothing at %s", async (path) => {
+  it("falls back when a server refuses outright, whatever status it uses", async () => {
+    // One mirror blocks us with 403, the others time out: none of that is an answer about the course.
+    const { deps, calls } = world(({ url }) => {
+      if (url.includes("osm.test")) return new Response("", { status: 503 });
+      return new Response("Forbidden", { status: url.includes("mirror") ? 403 : 504 });
+    });
+    expect((await handle(get("/v1/courses/way/42"), env, deps)).status).toBe(503);
+    expect(hosts(calls)).toContain("osm.test");
+  });
+
+  it("does not trust an answer Overpass cut short", async () => {
+    const cutShort = { remark: "runtime error: Query run out of memory using about 2048 MB of RAM.", elements: [overpass.elements[0]] };
+    const { deps, calls, kept } = world(({ url }) => (url.includes("osm.test") ? new Response("", { status: 503 }) : Response.json(cutShort)));
+    expect((await handle(get("/v1/courses/way/42"), env, deps)).status).toBe(503);
+    expect(hosts(calls)).toContain("osm.test");
+    expect(kept.size).toBe(0);
+  });
+
+  it("keeps a course with nothing mapped inside it only briefly, and out of the shared store", async () => {
+    const { deps, store, kept } = world(() => Response.json({ elements: [overpass.elements[0]] }));
+    expect((await handle(get("/v1/courses/way/42"), env, deps)).status).toBe(200);
+    expect(kept.size).toBe(0);
+    expect([...store.values()][0]!.headers.get("cache-control")).toBe("public, max-age=3600");
+  });
+
+  it("stops reading a body that is larger than a course could be", async () => {
+    let sent = 0;
+    const chunk = new Uint8Array(1_000_000).fill(32);
+    const endless = () => new Response(new ReadableStream({ pull(controller) { sent += chunk.byteLength; controller.enqueue(chunk); } }));
+    const { deps } = world(({ url }) => (url.includes("osm.test") ? new Response("", { status: 503 }) : endless()));
+    expect((await handle(get("/v1/courses/way/42"), env, deps)).status).toBe(502);
+    // Two servers, each abandoned just past the 6 MB a course may be: not the whole stream.
+    expect(sent).toBeLessThan(20_000_000);
+  });
+
+  it.each(["/v1/courses/node/42", "/v1/courses/way/42abc", "/v1/courses/way/1234567890123", "/v1/courses/way/42/extra", "/v1/courses/way/042", "/v1/courses/way/0", "/v1/other"])("has nothing at %s", async (path) => {
     const { deps, calls } = world(() => Response.json(overpass));
     expect((await handle(get(path), env, deps)).status).toBe(404);
     expect(calls).toHaveLength(0);
@@ -174,6 +228,7 @@ describe("course", () => {
       ],
     };
     const osm = ({ url }: Call) => {
+      if (url.endsWith("/way/42.json")) return Response.json({ elements: [full.elements.at(-1)] });
       if (url.includes("/full.json")) return Response.json(full);
       if (url.includes("/map.json")) return Response.json(area);
       return busy();
@@ -192,7 +247,7 @@ describe("course", () => {
         ],
       });
       const asked = calls.map((call) => call.url).filter((url) => url.startsWith("https://osm.test"));
-      expect(asked).toEqual(["https://osm.test/api/0.6/way/42/full.json", "https://osm.test/api/0.6/map.json?bbox=0,0,0.01,0.01"]);
+      expect(asked).toEqual(["https://osm.test/api/0.6/way/42.json", "https://osm.test/api/0.6/way/42/full.json", "https://osm.test/api/0.6/map.json?bbox=0.0000000,0.0000000,0.0100000,0.0100000"]);
       expect(new Headers(calls.at(-1)!.init?.headers).get("user-agent")).toBe("test-agent/1");
     });
 
@@ -203,22 +258,39 @@ describe("course", () => {
 
     it("reads a course mapped as a relation from its member ways", async () => {
       const relation = { elements: [...outline, { type: "way", id: 7, nodes: [1, 2, 3] }, { type: "way", id: 8, nodes: [3, 4, 1] }, { type: "relation", id: 42, tags: { leisure: "golf_course" }, members: [{ type: "way", ref: 7, role: "outer" }, { type: "way", ref: 8, role: "outer" }] }] };
-      const { deps } = world((call) => (call.url.includes("/full.json") ? Response.json(relation) : osm(call)));
+      const { deps } = world((call) => {
+        if (call.url.endsWith("/relation/42.json")) return Response.json({ elements: [relation.elements.at(-1)] });
+        return call.url.includes("/full.json") ? Response.json(relation) : osm(call);
+      });
       const response = await handle(get("/v1/courses/relation/42"), env, deps);
       const elements = (await body(response)).elements as { id: number }[];
       expect(elements.map((element) => element.id)).toEqual([42, 50, 60, 55]);
     });
 
     it("refuses what is not a golf course, or has no outline, or is implausibly large", async () => {
-      const forest = world((call) => (call.url.includes("/full.json") ? Response.json({ elements: [{ type: "way", id: 42, nodes: [1, 2], tags: { landuse: "forest" } }] }) : busy()));
+      const golf = { type: "way", id: 42, nodes: [1, 2, 3, 1], tags: { leisure: "golf_course" } };
+      const answering = (self: unknown, outline: unknown) => world((call) => (call.url.endsWith("/way/42.json") ? Response.json({ elements: [self] }) : call.url.includes("/full.json") ? Response.json(outline) : busy()));
+
+      const forest = answering({ type: "way", id: 42, nodes: [1, 2], tags: { landuse: "forest" } }, {});
       expect((await handle(get("/v1/courses/way/42"), env, forest.deps)).status).toBe(404);
-      const hollow = world((call) => (call.url.includes("/full.json") ? Response.json({ elements: [{ type: "way", id: 42, nodes: [], tags: { leisure: "golf_course" } }] }) : busy()));
+      // The outline of something that is not a course is never downloaded.
+      expect(forest.calls.some((call) => call.url.includes("/full.json"))).toBe(false);
+
+      const hollow = answering({ ...golf, nodes: [] }, { elements: [{ ...golf, nodes: [] }] });
       expect((await handle(get("/v1/courses/way/42"), env, hollow.deps)).status).toBe(404);
-      const giant = { elements: [node(1, 0, 0), node(2, 0, 1), node(3, 1, 1), { type: "way", id: 42, nodes: [1, 2, 3, 1], tags: { leisure: "golf_course" } }] };
-      const huge = world((call) => (call.url.includes("/full.json") ? Response.json(giant) : busy()));
+
+      const huge = answering(golf, { elements: [node(1, 0, 0), node(2, 0, 1), node(3, 1, 1), golf] });
       const response = await handle(get("/v1/courses/way/42"), env, huge.deps);
       expect(response.status).toBe(502);
       expect(huge.calls.some((call) => call.url.includes("/map.json"))).toBe(false);
+    });
+
+    it("keeps a course from the fallback for a week, not three months", async () => {
+      const ttls: number[] = [];
+      const { deps } = world(osm);
+      const watched = { ...deps, store: { get: () => Promise.resolve(null), put: (_key: string, _value: string, ttl: number) => { ttls.push(ttl); return Promise.resolve(); } } };
+      expect((await handle(get("/v1/courses/way/42"), env, watched)).status).toBe(200);
+      expect(ttls).toEqual([7 * 86_400]);
     });
 
     it("answers 404 for an id OpenStreetMap does not have or has deleted", async () => {
@@ -241,17 +313,26 @@ describe("course", () => {
   });
 
   describe("keeping what was fetched", () => {
-    it("does not keep a failure, and fetches a course only once", async () => {
-      let fail = true;
-      const { deps, calls, store, kept } = world(() => (fail ? new Response("busy", { status: 429 }) : Response.json(overpass)));
-      expect((await handle(get("/v1/courses/way/42"), env, deps)).status).toBe(503);
-      expect(store.size + kept.size).toBe(0);
-      fail = false;
+    it("fetches a course only once", async () => {
+      const { deps, calls, kept } = world(() => Response.json(overpass));
       expect((await handle(get("/v1/courses/way/42"), env, deps)).status).toBe(200);
       const after = calls.length;
       expect((await handle(get("/v1/courses/way/42"), env, deps)).status).toBe(200);
       expect(calls).toHaveLength(after);
-      expect([...kept.keys()]).toEqual(["v2/course/way/42"]);
+      expect([...kept.keys()]).toEqual(["v3/course/way/42"]);
+    });
+
+    it("remembers that the services are down for a minute, at the edge only", async () => {
+      const { deps, calls, store, kept } = world(() => new Response("busy", { status: 429 }));
+      expect((await handle(get("/v1/courses/way/42"), env, deps)).status).toBe(503);
+      const after = calls.length;
+      // A retry storm replays the failure instead of repeating four upstream calls each time.
+      const again = await handle(get("/v1/courses/way/42"), env, deps);
+      expect(again.status).toBe(503);
+      expect((await body(again)).error).toMatch(/busy/);
+      expect(calls).toHaveLength(after);
+      expect([...store.values()][0]!.headers.get("cache-control")).toBe("public, max-age=60");
+      expect(kept.size).toBe(0);
     });
 
     it("serves a course another location fetched, with every map service down", async () => {
@@ -302,6 +383,15 @@ describe("access", () => {
     const response = await handle(new Request("https://api.test/v1/courses/search", { method: "OPTIONS", headers: { origin: "https://www.atomm.com" } }), env, deps);
     expect(response.status).toBe(204);
     expect(response.headers.get("access-control-allow-origin")).toBe("https://www.atomm.com");
+  });
+
+  it("limits an IPv6 client by its /64, not by one of its addresses", async () => {
+    const keys: string[] = [];
+    const limited = { ...env, REQUEST_LIMITER: { limit: ({ key }: { key: string }) => { keys.push(key); return Promise.resolve({ success: true }); } } };
+    for (const address of ["2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::1", "203.0.113.9"]) {
+      await handle(get("/v1/courses/way/1x", { "cf-connecting-ip": address }), limited, deps);
+    }
+    expect(keys).toEqual(["2001:db8:1:2", "2001:db8:1:2", "203.0.113.9"]);
   });
 
   it("accepts only GET, and stops a client that is over its limit", async () => {

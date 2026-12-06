@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { materialSheets, ornamentSvg, paramFields, type ItemRef, type LookupField, type OrnamentPlan, type PlanWarning } from "@ornaments/core";
+  import { CUT, ENGRAVE_FILL, materialSheets, ornamentSvg, paramFields, SCORE, type ItemRef, type LookupField, type OrnamentPlan, type PlanWarning, type SetEntry } from "@ornaments/core";
   import { onMount, tick, untrack } from "svelte";
   import "#lib/atomm/atomm-design.css";
   import "#lib/studio/studio.css";
@@ -32,27 +32,41 @@
   // few hundred milliseconds, so they are redrawn one per tick, behind the
   // selected ornament, and a newer change abandons the pass.
   let thumbnails = $state.raw<Record<string, OrnamentPlan>>({});
-  /** True once every thumbnail reflects the current settings. */
-  let setReady = $state(false);
+  /**
+   * The whole set, planned, with the items it was planned for. Sheets and the
+   * set export read it only while those are still the items on screen: when a
+   * new course arrives, everything derived from the set recomputes before the
+   * effect below has run, and must not pair the new holes with the old plans.
+   */
+  let planned = $state.raw<{ items: readonly ItemRef[]; entries: SetEntry[] }>();
   $effect(() => {
     const items = studio.items;
     const params = $state.snapshot(studio.params);
     const frame = $state.snapshot(studio.frame);
     let plans = untrack(() => thumbnails);
+    const entries: SetEntry[] = [];
     let next = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    setReady = false;
+    planned = undefined;
     const step = () => {
       const item = items[next];
       if (!item) {
         // Drop plans left over from a longer set.
-        thumbnails = Object.fromEntries(items.map((entry) => [entry.id, plans[entry.id]!]));
-        setReady = items.length > 0;
+        thumbnails = Object.fromEntries(entries.map((entry) => [entry.item.id, entry.plan]));
+        // A set with a hole that could not be planned is not a set to export.
+        if (items.length && entries.length === items.length) planned = { items, entries };
         return;
       }
       next += 1;
-      plans = { ...plans, [item.id]: studio.planFor(item, params, frame) };
-      thumbnails = plans;
+      try {
+        const plan = studio.planFor(item, params, frame);
+        entries.push({ item, plan });
+        plans = { ...plans, [item.id]: plan };
+        thumbnails = plans;
+      } catch (error) {
+        // One hole the module cannot compose must not stop the rest from drawing.
+        console.error(error);
+      }
       timer = setTimeout(step, 0);
     };
     timer = setTimeout(step, 0);
@@ -74,7 +88,7 @@
   const cutSheet = $derived(studio.current ? ornamentSvg(studio.current, { kerfMm: studio.frame.kerfMm }) : undefined);
   const cutSheetUrl = $derived(cutSheet ? `data:image/svg+xml,${encodeURIComponent(cutSheet)}` : undefined);
   const looseCount = $derived(studio.current?.pieces.filter((piece) => piece.kind === "loose").length ?? 0);
-  const entries = $derived(setReady ? studio.items.map((item) => ({ item, plan: thumbnails[item.id]! })) : undefined);
+  const entries = $derived(planned && planned.items === studio.items ? planned.entries : undefined);
   const sheets = $derived(entries ? materialSheets(entries, { kerfMm: studio.frame.kerfMm, sheetWidthMm: studio.sheet.widthMm, sheetHeightMm: studio.sheet.heightMm }) : undefined);
   // Only the Export view lists the files, so only it pays for building them.
   const files = $derived(view === "export" && entries ? downloadFiles(studio, entries) : undefined);
@@ -139,9 +153,10 @@
   });
 
   function downloadOrnament() {
-    if (cutSheet) download(studioFilename(studio), svgBlob(cutSheet));
+    if (cutSheet && studio.settled) download(studioFilename(studio), svgBlob(cutSheet));
   }
   function downloadSet() {
+    if (!studio.settled) return;
     download(`${safeFileName(studio.title)}-set.zip`, zipBlob(studio.package(entries)));
   }
 
@@ -217,7 +232,7 @@
       {#if view === "export" && studio.selected}
         <div class="export-facts">
           <p>{t("export.studioFile", { file: studioFilename(studio), item: selectedLabel, count: studio.current?.pieces.length ?? 0 })}</p>
-          <p class="legend"><i style:background="#FE0002"></i>{t("export.legendCut")} <i style:background="#2366FF"></i>{t("export.legendScore")} <i style:background="#000"></i>{t("export.legendEngrave")}</p>
+          <p class="legend"><i class="line" style:color={CUT}></i>{t("export.legendCut")} <i class="line" style:color={SCORE}></i>{t("export.legendScore")} <i style:background={ENGRAVE_FILL}></i>{t("export.legendEngrave")}</p>
           {#if files}
             <details>
               <summary>{t("export.files", { files: files.length, count: studio.items.length })}</summary>
@@ -271,9 +286,9 @@
           <p class="export-note" role="status">{platformSlow ? t("export.slow") : t("export.connecting")}</p>
         {/if}
         <div data-atomm-export-button>
-          {#if !onPlatform}<button type="button" class="btn btn-primary btn-block" onclick={downloadSet} disabled={!studio.items.length}>{t("export.set")}</button>{/if}
+          {#if !onPlatform}<button type="button" class="btn btn-primary btn-block" onclick={downloadSet} disabled={!studio.settled || !studio.items.length}>{t("export.set")}</button>{/if}
         </div>
-        {#if !onPlatform}<button type="button" class="btn btn-secondary btn-block" onclick={downloadOrnament} disabled={!cutSheet}>{t("export.one")}</button>{/if}
+        {#if !onPlatform}<button type="button" class="btn btn-secondary btn-block" onclick={downloadOrnament} disabled={!studio.settled || !cutSheet}>{t("export.one")}</button>{/if}
         {#if exportNote}<p class="export-note" role="status" aria-live="polite">{exportNote}</p>{/if}
       </div>
     </aside>

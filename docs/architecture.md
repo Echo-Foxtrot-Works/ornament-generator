@@ -57,7 +57,7 @@ Kerf is not part of the plan. `ornamentSvg` applies it at export: outer edges mo
 | Piece | Layer | Why |
 | --- | --- | --- |
 | Caption band across the bottom of the window | frame, joined | Gives the text a guaranteed place, and the hole something to stand on |
-| Fairway, plus a spine along the line of play from the band to the top of the ring | frame, joined | The spine makes the plate one piece whatever shape the fairway is, including a par 3 with no fairway |
+| Fairway, plus a spine from the band through the tee, along the line of play, through the green to the top of the ring | frame, joined | The spine makes the plate one piece whatever shape the fairway is, including a par 3 with no fairway. Real data rarely puts the tee and green on the hole's line, so the spine goes to where they are, and any other part (a second tee, a fairway beside a dogleg, a lobe cut off by a bunker) is tied to it |
 | Bunkers and water | frame, inlay | Flush with the fairway. They may bite into the strip but are cut back from the spine, so they can never sever it |
 | Green and tee | accent | Raised, each on a margin of grass |
 | Trees | back, engraved | Fill the rough that shows through the window, clear of everything glued above |
@@ -135,7 +135,7 @@ The translations were written by a language model and have not been read by nati
 - All URLs are relative (`paths.relative`): Atomm serves the package from a path it chooses.
 - The package must be built with `VITE_COURSE_API_URL` set to the deployed course API's HTTPS origin (`https://ornaments.echofoxtrot.works`), since it cannot call its own host.
 - `npm run verify:atomm` checks a build (SDK script exactly once, no root-relative or local URLs, the export slot); `npm run package:atomm` builds, verifies with the API origin required, and zips.
-- Exported SVG follows the [colour spec](https://dev.atomm.com/docs/export/svg-color-spec): cut `#FE0002`, score and engrave `#2366FF`, with the stroke on every leaf shape because importers may flatten groups.
+- Exported SVG follows the [colour spec](https://dev.atomm.com/docs/export/svg-color-spec): a red stroke `#FE0002` is a cut, a blue stroke `#2366FF` a score, a blue fill `#2366FF` an engraving. The colour is on every leaf shape because importers may flatten groups, and no other colour appears: the platform files anything else, black included, under "Other vector" with no process assigned.
 - `atomm/review-readiness.md` lists what is met, what blocks submission and what has not been checked.
 
 ## Status
@@ -158,7 +158,7 @@ Known gaps in what is built:
 - Planning runs on the main thread (about 15 ms a hole). The studio spreads the set strip over ticks; a Web Worker is the real fix.
 - The project is saved into the export package but cannot be loaded back yet.
 - The translations have not been reviewed by native speakers, and the README inside a download is English only.
-- A few real holes come out with a `detached` or `unsupported` warning (Torrey Pines South 1 and 7, Pebble Beach 6 and 7): a fairway fragment that does not reach the line of play, or a hole too short for its enlarged green. The ornament is still one piece; the composition could handle these better.
+- Real holes: the spine runs through the actual tee and green, and stray fairways and parts cut off by a hazard are tied back to it. Of 208 builds of three real courses, two still drop a small sliver with a `detached` warning (Torrey Pines South hole 1 on hexagon and shield); the cause is not yet found.
 - Sheet packing is by rows. Round ornaments waste the corners; a nesting solver would fit more per sheet.
 - OpenStreetMap multipolygons are read by their closed outer rings only. Holes that share a fairway (as on links courses) get the fairway on one of them.
 

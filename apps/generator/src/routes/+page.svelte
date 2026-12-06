@@ -7,10 +7,14 @@
   // English first. On the platform that is the platform's language.
   let ready = $state(false);
   onMount(async () => {
-    await setLocale(await detectLocale(import.meta.env.VITE_SITE_ENV === "atomm"));
-    document.documentElement.lang = currentLocale();
-    document.title = t("app.title");
-    ready = true;
+    try {
+      await setLocale(await detectLocale(import.meta.env.VITE_SITE_ENV === "atomm"));
+      document.documentElement.lang = currentLocale();
+      document.title = t("app.title");
+    } finally {
+      // Whatever went wrong finding the language, show the studio: it has English built in.
+      ready = true;
+    }
   });
 </script>
 

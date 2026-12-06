@@ -25,6 +25,8 @@ export class StudioState {
   /** True while `resolve` is out fetching. The last data stays on screen meanwhile. */
   loading = $state(false);
   error = $state<string>();
+  /** The `resolveInputs` that `data` was resolved from. */
+  private dataInputs = $state<string>();
 
   readonly palette = $derived(PALETTES.find((palette) => palette.id === this.paletteId) ?? PALETTES[0]!);
   readonly items = $derived(this.data === undefined ? [] : this.module.items(this.data));
@@ -37,6 +39,14 @@ export class StudioState {
    * Reading it in an effect makes the effect rerun for those parameters only.
    */
   readonly resolveInputs = $derived(JSON.stringify((this.module.resolveKeys ?? Object.keys(this.params)).map((key) => this.params[key])));
+
+  /**
+   * Whether what is on screen is what the settings ask for. While a course is
+   * loading, and after a load has failed, the previous course stays on screen
+   * under the new settings (its captions already carry the new course's name),
+   * and exporting that would hand someone the wrong course.
+   */
+  readonly settled = $derived(this.data !== undefined && !this.loading && !this.error && this.dataInputs === this.resolveInputs);
 
   /** A name for the set: the module's first text setting, such as the course name. */
   readonly title = $derived.by(() => {
@@ -62,12 +72,14 @@ export class StudioState {
   /** Runs the module's one asynchronous step. Returns a function that abandons the request if the settings move on. */
   resolve(): () => void {
     let stale = false;
+    const inputs = this.resolveInputs;
     this.loading = true;
+    this.error = undefined;
     this.module.resolve($state.snapshot(this.params), io).then(
       (data) => {
         if (stale) return;
         this.data = data;
-        this.error = undefined;
+        this.dataInputs = inputs;
         this.loading = false;
       },
       (error: unknown) => {

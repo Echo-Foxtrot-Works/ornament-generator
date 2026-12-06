@@ -1,11 +1,14 @@
 import type { Point2D } from "../types.ts";
 
-// Atomm's processing colours (https://dev.atomm.com/docs/export/svg-color-spec):
-// red is cut, blue is score or engrave. The same values as TopoStack.
+// Atomm's processing colours (https://dev.atomm.com/docs/export/svg-color-spec).
+// The platform sorts shapes into processes by these exact values: a red stroke
+// is a cut, a blue stroke a line engraving (score), a blue fill a fill
+// engraving. Any other colour, black included, lands in "Other vector" with no
+// process assigned.
 export const CUT = "#FE0002";
 export const SCORE = "#2366FF";
 export const ENGRAVE = "#2366FF";
-export const ENGRAVE_FILL = "#000000";
+export const ENGRAVE_FILL = "#2366FF";
 // Keep processing intent on each leaf shape: importers may flatten SVG groups.
 export const CUT_LINE = `fill="none" stroke="${CUT}"`;
 export const ENGRAVE_LINE = `fill="none" stroke="${ENGRAVE}"`;

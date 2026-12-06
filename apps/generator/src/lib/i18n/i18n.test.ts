@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { currentLocale, pseudoMessage, PSEUDO_LOCALE, setLocale, supportedLocale, t, tm } from "#lib/i18n/i18n.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { currentLocale, detectLocale, pseudoMessage, PSEUDO_LOCALE, setLocale, supportedLocale, t, tm } from "#lib/i18n/i18n.ts";
 
 afterEach(() => setLocale("en"));
 
@@ -39,6 +39,30 @@ describe("setLocale and t", () => {
     expect(tm(module, "Hole {number}", { number: 7 })).toBe("Trou 7");
     expect(tm(module, "Not in the table")).toBe("Not in the table");
     expect(tm({}, "Hole {number}", { number: 7 })).toBe("Hole 7");
+  });
+});
+
+describe("detectLocale", () => {
+  const sdk = (getLocale: () => Promise<string>) => ({ atomm: { app: { getLocale } }, location: { search: "" }, setTimeout, clearTimeout });
+
+  it("asks the platform, and does not wait forever for an answer that never comes", async () => {
+    vi.stubGlobal("navigator", { language: "fr-FR" });
+    vi.stubGlobal("window", sdk(() => Promise.resolve("ja")));
+    expect(await detectLocale(true, 200)).toBe("ja");
+    vi.stubGlobal("window", sdk(() => new Promise(() => undefined)));
+    expect(await detectLocale(true, 200)).toBe("fr-FR");
+    vi.stubGlobal("window", sdk(() => Promise.reject(new Error("host not ready"))));
+    expect(await detectLocale(true, 200)).toBe("fr-FR");
+    vi.unstubAllGlobals();
+  });
+
+  it("outside the platform takes ?locale= from the address, then the browser", async () => {
+    vi.stubGlobal("navigator", { language: "de" });
+    vi.stubGlobal("window", { location: { search: "?locale=ko" }, setTimeout });
+    expect(await detectLocale(false)).toBe("ko");
+    vi.stubGlobal("window", { location: { search: "" }, setTimeout });
+    expect(await detectLocale(false)).toBe("de");
+    vi.unstubAllGlobals();
   });
 });
 

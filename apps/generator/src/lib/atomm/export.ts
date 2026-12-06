@@ -23,7 +23,8 @@ export function downloadFiles(studio: StudioState, entries?: readonly SetEntry[]
  */
 export function atommExport(studio: StudioState, intent: ExportIntent): AtommExportFile | AtommExportFile[] {
   const plan = studio.current;
-  if (!plan) throw new Error(t("export.nothing"));
+  // Refuse rather than export the course that was on screen before: see `StudioState.settled`.
+  if (!plan || !studio.settled) throw new Error(t("export.nothing"));
   if (intent === "openInStudio") return { filename: studioFilename(studio), blob: new Blob([ornamentSvg(plan, { kerfMm: studio.frame.kerfMm })], { type: MIME.svg }) };
   return downloadFiles(studio).map((file) => ({ filename: file.filename, blob: new Blob([file.text], { type: MIME[file.filename.split(".").pop() ?? ""] ?? "text/plain" }) }));
 }

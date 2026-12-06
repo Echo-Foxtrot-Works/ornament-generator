@@ -125,7 +125,10 @@ export function planOrnament(design: OrnamentDesign, config: FrameConfigV1): Orn
   // The frame plate: ring plus bridged artwork, with a pocket for every inlay.
   const pockets = unionPolygons(...inlays.map((piece) => piece.polygons));
   const joined = unionPolygons(frame.ring, ...bridged.map((region) => fitted(region, frame.body)));
-  const islands = withoutSlivers(clipPolygons(joined, pockets, "difference")).sort((left, right) => polygonArea([right]) - polygonArea([left]));
+  // The plate is the part that carries the ring, and with it the hanger: not simply the largest part.
+  // A bridged region that reaches nothing can be bigger than the ring and must still be the one left out.
+  const onRing = (island: Polygon) => polygonArea(clipPolygons([island], frame.ring, "intersection"));
+  const islands = withoutSlivers(clipPolygons(joined, pockets, "difference")).sort((left, right) => onRing(right) - onRing(left));
   const framePlate = islands.slice(0, 1);
   if (islands.length > 1) {
     warnings.push({ code: "detached", message: `${islands.length - 1} part(s) of the frame layer do not reach the ring and were left out. Bridge them to the ring or make them glued pieces.`, values: { count: islands.length - 1 } });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ornamentSvg } from "../export/ornament-svg.ts";
-import { CUT, ENGRAVE } from "../export/svg-primitives.ts";
+import { CUT, ENGRAVE, ENGRAVE_FILL } from "../export/svg-primitives.ts";
 import { clipPolygons, unionPolygons } from "../geometry/clip.ts";
 import { circle, polygonArea, polygonBounds, rectangle, solid } from "../geometry/shapes.ts";
 import type { DesignRegion, OrnamentDesign } from "../module/contract.ts";
@@ -161,6 +161,16 @@ describe("planOrnament", () => {
     expect(area("under")).toBeLessThan(14 * 20 - 70);
   });
 
+  it("keeps the ring and hanger when a bridged region that reaches nothing is bigger than the ring", () => {
+    // A disc of radius 30 in the middle of a 90 mm ornament: twice the ring's area, touching nothing.
+    const floating = planOrnament({ regions: [region("lake", "frame", "frame", circle({ x: 0, y: 0 }, 30))], engravings: [], texts: [] }, disc);
+    const frame = floating.pieces.find((candidate) => candidate.id === "frame")!;
+    expect(polygonArea(frame.polygons)).toBeCloseTo(polygonArea(floating.frame.ring), 0);
+    // Still a ring: the window and the hanger hole.
+    expect(frame.polygons[0]?.holes).toHaveLength(2);
+    expect(floating.warnings.map((warning) => warning.code)).toEqual(["detached"]);
+  });
+
   it("returns just the two plates for an empty design", () => {
     const empty = planOrnament({ regions: [], engravings: [], texts: [] }, disc);
     expect(empty.pieces.map((candidate) => candidate.id)).toEqual(["back", "frame"]);
@@ -180,14 +190,16 @@ describe("ornamentSvg", () => {
     expect(svg).not.toContain("transform=");
   });
 
-  it("marks intent on every leaf: red cuts, blue scores, black fills, and no live text", () => {
+  it("marks intent on every leaf: red cuts, blue scores, blue fills, and no live text", () => {
     const paths = [...svg.matchAll(/<path [^>]*>/g)].map((match) => match[0]);
     expect(paths.filter((path) => path.includes("-cut-")).every((path) => path.includes(`stroke="${CUT}"`) && path.includes(`fill="none"`))).toBe(true);
     expect(paths.filter((path) => path.includes("-score-")).every((path) => path.includes(`stroke="${ENGRAVE}"`))).toBe(true);
     const fills = paths.filter((path) => path.includes("-fill-"));
-    // The stripe and every letter of both captions, all black fills with no stroke.
+    // The stripe and every letter of both captions: blue fills with no stroke, which the platform reads as fill engraving.
     expect(fills.length).toBeGreaterThan(5);
-    expect(fills.every((path) => path.includes(`fill="#000000"`) && path.includes(`stroke="none"`))).toBe(true);
+    expect(fills.every((path) => path.includes(`fill="${ENGRAVE_FILL}"`) && path.includes(`stroke="none"`))).toBe(true);
+    // Only the platform's two colours appear; anything else would be an unassigned "Other vector".
+    expect(new Set(svg.match(/#[0-9A-Fa-f]{6}/g))).toEqual(new Set([CUT, ENGRAVE]));
     // No live text: a file must not depend on a font being installed where it is opened.
     expect(svg).not.toContain("<text");
     expect(svg).not.toContain("font-family");

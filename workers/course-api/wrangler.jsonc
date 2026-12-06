@@ -23,7 +23,7 @@
     // Any https origin whose host ends with one of these is allowed too.
     "ALLOWED_ORIGIN_SUFFIXES": ".atomm.com",
     "NOMINATIM_ORIGIN": "https://nominatim.openstreetmap.org",
-    // Tried in order; the later ones are fallbacks for when the first is overloaded.
+    // All asked at once; the first usable answer wins.
     "OVERPASS_URLS": "https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     // OpenStreetMap's own API: the fallback when no Overpass server answers.
     "OSM_API_ORIGIN": "https://api.openstreetmap.org",

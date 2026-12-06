@@ -36,18 +36,38 @@ export function composeHole(hole: HoleModel, options: ComposeOptions, frame: Fra
   const band = [solid(rectangle(-width, bandTop, width, height))];
   const tee = fitted.centreline[0];
   const pin = fitted.centreline.at(-1);
-  // Straight down from the tee into the band, and straight up from the green past the ring.
-  const spine = tee && pin ? [[{ x: tee.x, y: bandTop + 2 }, ...fitted.centreline, { x: pin.x, y: -height }]] : [];
   const spineHalfWidth = Math.max(3, frame.minFeatureMm * 2);
+  // The spine runs through where the tee and green actually are, which in real data is rarely where the
+  // hole's line starts and ends: a green mapped 25 m off the line of a short hole is 20 mm off on the ornament.
+  // Straight down from the tee into the band, and straight up from the green past the ring.
+  const teeAt = tee ? (nearestCentre(fitted.tees, tee) ?? tee) : undefined;
+  const greenAt = pin ? (nearestCentre(fitted.greens, pin) ?? pin) : undefined;
+  const spine = teeAt && greenAt ? [{ x: teeAt.x, y: bandTop + 2 }, teeAt, ...fitted.centreline, greenAt, { x: greenAt.x, y: -height }] : [];
+  // Anything else the plate carries is tied to the spine by its nearest corner: a second tee, a
+  // fairway drawn beside a dogleg's straight line. Without a tie it would be an island, left out
+  // of the plate, and whatever is glued on top of it would have nothing under it.
+  const lines = spine.length ? [spine, ...[...fitted.fairways, ...fitted.greens, ...fitted.tees].flatMap((polygon) => tie(polygon, spine))] : [];
   // At true scale a fairway is barely wider than the spine, and the hole reads as a noodle. Fatten it.
   const fairways = offsetPolygons(fitted.fairways, FAIRWAY_GROW * width);
-  const strip = unionPolygons(fairways, strokeLines(spine, spineHalfWidth), offsetPolygons([...fitted.greens, ...fitted.tees], APRON_MM));
-
-  // A hazard may bite into the strip but never through it, and never under the green or into the band.
-  const keepClear = unionPolygons(strokeLines(spine, spineHalfWidth - 1), offsetPolygons(fitted.greens, 0.5), band);
-  const inlay = (polygons: Polygon[]) => clipPolygons(polygons, keepClear, "difference");
-  const water = inlay(fitted.water);
-  const bunkers = inlay(fitted.bunkers);
+  const layout = () => {
+    const strip = unionPolygons(fairways, strokeLines(lines, spineHalfWidth), offsetPolygons([...fitted.greens, ...fitted.tees], APRON_MM));
+    // A hazard may bite into the strip but never through a line, and never under the green or into the band.
+    const keepClear = unionPolygons(strokeLines(lines, spineHalfWidth - 1), offsetPolygons(fitted.greens, 0.5), band);
+    const inlay = (polygons: Polygon[]) => clipPolygons(polygons, keepClear, "difference");
+    return { strip, water: inlay(fitted.water), bunkers: inlay(fitted.bunkers) };
+  };
+  let { strip, water, bunkers } = layout();
+  // A hazard's pocket can still cut a lobe of fairway off from the rest. Tie each such part back, and
+  // lay the hole out again with the new ties protected. Twice is enough: a tie cannot be cut.
+  for (let pass = 0; pass < 2 && spine.length; pass += 1) {
+    // Shrunk by half the minimum feature, as the cut will be: a neck thinner than that does not hold.
+    const parts = offsetPolygons(clipPolygons(strip, [...water, ...bunkers], "difference"), -frame.minFeatureMm / 2);
+    const main = strokeLines([spine], 0.5);
+    const cutOff = parts.filter((part) => !clipPolygons([part], main, "intersection").length);
+    if (!cutOff.length) break;
+    lines.push(...cutOff.flatMap((part) => tie(part, spine)));
+    ({ strip, water, bunkers } = layout());
+  }
 
   const regions: DesignRegion[] = [
     { id: "band", name: "Caption band", layer: "frame", attach: "frame", material: "fairway", polygons: band },
@@ -73,6 +93,39 @@ export function composeHole(hole: HoleModel, options: ComposeOptions, frame: Fra
       { id: "facts", layer: "frame", role: "caption", text: facts.join(" · ") },
     ],
   };
+}
+
+/** The centre of whichever polygon lies nearest `to`. */
+function nearestCentre(polygons: Polygon[], to: Point2D): Point2D | undefined {
+  return polygons
+    .map((polygon) => ringCentroid(polygon.outer))
+    .sort((a, b) => Math.hypot(a.x - to.x, a.y - to.y) - Math.hypot(b.x - to.x, b.y - to.y))[0];
+}
+
+/** The point of segment a–b nearest `point`. */
+function nearestOnSegment(point: Point2D, a: Point2D, b: Point2D): Point2D {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared === 0 ? 0 : Math.min(1, Math.max(0, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared));
+  return { x: a.x + t * dx, y: a.y + t * dy };
+}
+
+/**
+ * The shortest line from a polygon's outline to a path, or nothing when they
+ * already touch. Measured from the corners, not the centre: the centre of a
+ * curved fairway can lie outside it.
+ */
+function tie(polygon: Polygon, path: Point2D[]): Point2D[][] {
+  let best: { from: Point2D; to: Point2D; distance: number } | undefined;
+  for (const from of polygon.outer) {
+    for (let index = 1; index < path.length; index += 1) {
+      const to = nearestOnSegment(from, path[index - 1]!, path[index]!);
+      const distance = Math.hypot(from.x - to.x, from.y - to.y);
+      if (!best || distance < best.distance) best = { from, to, distance };
+    }
+  }
+  return best && best.distance > 0.1 ? [[best.from, best.to]] : [];
 }
 
 /** A pin with a pennant, standing on `at`. */
