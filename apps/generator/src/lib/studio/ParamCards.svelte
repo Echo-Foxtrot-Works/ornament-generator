@@ -11,6 +11,7 @@
   let { studio, sheetCount, oversized }: { studio: StudioState; sheetCount: number | undefined; oversized: boolean } = $props();
 
   const shapeName = (shape: FrameShape) => t(`shape.${shape}`);
+  const shapes = FRAME_SHAPES;
   const FRAME_NUMBERS = [
     { key: "sizeMm", label: "field.width", step: 1 },
     { key: "thicknessMm", label: "field.thickness", step: 0.1 },
@@ -26,7 +27,7 @@
     <label for="f-shape">{t("field.shape")}</label>
     <span class="select-field">
       <select class="select" id="f-shape" bind:value={studio.frame.shape}>
-        {#each FRAME_SHAPES as shape (shape)}<option value={shape}>{shapeName(shape)}</option>{/each}
+        {#each shapes as shape (shape)}<option value={shape}>{shapeName(shape)}</option>{/each}
       </select>
       <Icon name="chevron" />
     </span>

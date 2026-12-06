@@ -13,3 +13,6 @@ dist/
 
 # Claude Code worktrees (full checkouts; never commit).
 .claude/worktrees/
+
+# Sets rendered outside the studio (packages/module-golf/src/render-set.test.ts): regenerated, not kept.
+test-sets/

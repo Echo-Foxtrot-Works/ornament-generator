@@ -4,7 +4,7 @@ import { CUT, ENGRAVE, ENGRAVE_FILL } from "../export/svg-primitives.ts";
 import { clipPolygons, unionPolygons } from "../geometry/clip.ts";
 import { circle, polygonArea, polygonBounds, rectangle, solid } from "../geometry/shapes.ts";
 import type { DesignRegion, OrnamentDesign } from "../module/contract.ts";
-import { DEFAULT_FRAME, FRAME_SHAPES, type FrameConfigV1 } from "../project/config.ts";
+import { CLASSIC_SHAPES, DEFAULT_FRAME, type FrameConfigV1 } from "../project/config.ts";
 import { outlineText } from "../text/outline.ts";
 import type { Point2D } from "../types.ts";
 import { buildFrame, frameContext } from "./frame.ts";
@@ -47,7 +47,7 @@ const design: OrnamentDesign = {
 const length = (line: Point2D[]) => line.slice(1).reduce((total, point, index) => total + Math.hypot(point.x - line[index]!.x, point.y - line[index]!.y), 0);
 
 describe("frame", () => {
-  it.each(FRAME_SHAPES)("builds a %s with a hanger, a ring and a window", (shape) => {
+  it.each(CLASSIC_SHAPES)("builds a %s with a hanger, a ring and a window", (shape) => {
     const frame = buildFrame({ ...DEFAULT_FRAME, shape, sizeMm: 90 });
     const body = polygonBounds(frame.body);
     expect(body.maxX - body.minX).toBeCloseTo(90, 1);
@@ -225,6 +225,47 @@ describe("planOrnament", () => {
     expect(area("over")).toBeCloseTo(200, -1);
     expect(area("under")).toBeCloseTo(200, -1);
     expect(area("under")).toBeLessThan(14 * 20 - 70);
+  });
+
+  it("trims a glued piece to the body, unless it is one made to overhang", () => {
+    const wide = region("banner", "accent", "glue", rectangle(-60, 20, 60, 32));
+    const band = region("band", "frame", "frame", rectangle(-50, 14, 50, 50));
+    const trimmed = planOrnament({ regions: [band, wide], engravings: [], texts: [] }, disc).pieces.find((candidate) => candidate.id === "banner")!;
+    expect(polygonBounds(trimmed.polygons).maxX).toBeLessThan(45.1);
+    const free = planOrnament({ regions: [band, { ...wide, overhang: true }], engravings: [{ id: "ground", layer: "accent", kind: "fill", paths: [rectangle(-70, 0, 70, 50)] }], texts: [] }, disc);
+    const banner = free.pieces.find((candidate) => candidate.id === "banner")!;
+    expect(free.warnings).toEqual([]);
+    expect(polygonBounds(banner.polygons).maxX).toBeCloseTo(60, 1);
+    expect(polygonBounds(banner.polygons).minX).toBeCloseTo(-60, 1);
+    // Engraving on it reaches as far as it does, and it is scored on the plate only where there is plate.
+    expect(polygonArea(banner.fills)).toBeCloseTo(polygonArea(banner.polygons), 1);
+    expect(free.pieces[1]!.scores.flat().every((point) => Math.hypot(point.x, point.y) < 45.1)).toBe(true);
+    // With nothing under most of it, it is still cut, and the plan says so.
+    const adrift = planOrnament({ regions: [{ ...wide, overhang: true }], engravings: [], texts: [] }, disc);
+    expect(adrift.warnings.map((warning) => `${warning.code}:${warning.regionId}`)).toEqual(["unsupported:banner"]);
+  });
+
+  it("marks an area to colour by hand on the pieces of its layer, scored round, and cuts nothing for it", () => {
+    const plan = planOrnament({
+      regions: [
+        region("fairway", "frame", "glue", rectangle(-10, -30, 10, 20)),
+        // Half on the fairway piece, half off it, where there is nothing of its layer.
+        region("pond", "frame", "paint", rectangle(0, -10, 20, 0)),
+        region("nowhere", "accent", "paint", rectangle(0, -10, 20, 0)),
+      ],
+      engravings: [],
+      texts: [],
+    }, disc);
+    expect(plan.pieces.map((candidate) => candidate.id)).toEqual(["back", "frame", "fairway"]);
+    const fairway = plan.pieces[2]!;
+    expect(fairway.paints).toEqual([{ id: "pond", material: "pond", polygons: [expect.anything()] }]);
+    expect(polygonArea(fairway.paints[0]!.polygons)).toBeCloseTo(100, 3);
+    expect(fairway.scores).toHaveLength(1);
+    expect(length(fairway.scores[0]!)).toBeCloseTo(40, 3);
+    // The piece itself is whole: no pocket, no hole.
+    expect(polygonArea(fairway.polygons)).toBeGreaterThan(0.99 * 1000);
+    expect(plan.pieces.slice(0, 2).flatMap((candidate) => candidate.paints)).toEqual([]);
+    expect(plan.warnings.map((warning) => `${warning.code}:${warning.regionId}`)).toEqual(["empty-region:nowhere"]);
   });
 
   it("keeps the ring and hanger when a bridged region that reaches nothing is bigger than the ring", () => {

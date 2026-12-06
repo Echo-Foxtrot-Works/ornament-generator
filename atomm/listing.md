@@ -19,7 +19,7 @@ Turn every hole of a golf course into a layered Christmas ornament. Search a rea
 A keepsake for the golfer on your list: one ornament per hole, with the fairway, green, bunkers and water as separate layers.
 
 What it makes
-• A three-layer ornament for each hole: an engraved back plate, a frame carrying the fairway and caption, and a raised green and tee
+• A layered ornament for each hole: a rim with the course details, the hole in bare wood with green, tee, bunkers and water scored for colouring, and the hole's number on an engraved plaque across the front
 • Bunkers and water inlaid flush with the fairway
 • A full set for the course: 9, 18 or however many holes it has, up to 36
 • Real courses: search by club name and load the layout from OpenStreetMap

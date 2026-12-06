@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFrame, clipPolygons, DEFAULT_FRAME, frameContext, FRAME_SHAPES, offsetPolygons, planOrnament, polygonArea, unionPolygons, type Point2D, type Polygon } from "@ornaments/core";
+import { buildFrame, clipPolygons, DEFAULT_FRAME, frameContext, CLASSIC_SHAPES, offsetPolygons, planOrnament, polygonArea, unionPolygons, type Point2D, type Polygon } from "@ornaments/core";
 import type { HoleModel } from "../model.ts";
 import { composeHole } from "./hole.ts";
 
@@ -20,7 +20,7 @@ const CASES: Record<string, HoleModel> = {
 
 describe("composeHole with features off the hole's line", () => {
   describe.each(Object.entries(CASES))("%s", (_name, model) => {
-    it.each(FRAME_SHAPES)("builds one frame plate with every raised piece resting on it, on a %s", (shape) => {
+    it.each(CLASSIC_SHAPES)("builds one frame plate with every raised piece resting on it, on a %s", (shape) => {
       const config = { ...DEFAULT_FRAME, shape };
       const plan = planOrnament(composeHole(model, { title: "Test", showYardage: true, trees: true }, frameContext(buildFrame(config))), config);
       expect(plan.warnings.map((warning) => `${warning.code}:${warning.regionId ?? ""}`)).toEqual([]);
@@ -57,7 +57,7 @@ describe("composeHole keeps the green in the window", () => {
   };
 
   describe.each([60, -60, 90, -90, 110, -110])("a dogleg of %i degrees", (degrees) => {
-    it.each(FRAME_SHAPES)("shows the whole green and its apron on a %s", (shape) => {
+    it.each(CLASSIC_SHAPES)("shows the whole green and its apron on a %s", (shape) => {
       const config = { ...DEFAULT_FRAME, shape };
       const frame = buildFrame(config);
       const design = composeHole(dogleg(degrees), { title: "Test", showYardage: true, trees: true }, frameContext(frame));

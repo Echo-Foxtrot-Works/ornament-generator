@@ -98,9 +98,10 @@ describe("parseOsmCourse", () => {
   });
 
   it("produces holes the composition can build", () => {
-    const frame = buildFrame(DEFAULT_FRAME);
+    const config = { ...DEFAULT_FRAME, shape: "bauble" as const };
+    const frame = buildFrame(config);
     for (const candidate of course.holes) {
-      const plan = planOrnament(composeHole(candidate, { title: course.name, showYardage: true, trees: true }, frameContext(frame)), DEFAULT_FRAME);
+      const plan = planOrnament(composeHole(candidate, { title: course.name, showYardage: true, trees: true }, frameContext(frame)), config);
       expect(plan.warnings.filter((warning) => warning.code !== "empty-region"), `hole ${candidate.number}`).toEqual([]);
       expect(plan.pieces.find((piece) => piece.id === "frame")!.polygons).toHaveLength(1);
       expect(plan.pieces.some((piece) => piece.id === "green")).toBe(true);

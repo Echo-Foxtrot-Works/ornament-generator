@@ -1,11 +1,17 @@
 import type { ParamValue, ParamValues } from "../module/contract.ts";
 
-export const FRAME_SHAPES = ["disc", "bauble", "hexagon", "shield"] as const;
+/**
+ * The bodies core draws. `arch` is a tablet with a round top and a flat foot,
+ * taller than it is wide. New values go at the end; a saved project names its shape.
+ */
+export const FRAME_SHAPES = ["disc", "bauble", "hexagon", "shield", "arch"] as const;
 export type FrameShape = (typeof FRAME_SHAPES)[number];
+/** The shapes about as wide as they are tall. */
+export const CLASSIC_SHAPES: readonly Exclude<FrameShape, "arch">[] = FRAME_SHAPES.filter((shape) => shape !== "arch");
 
 export interface FrameConfigV1 {
   shape: FrameShape;
-  /** Overall width of the ornament body, without the hanger. */
+  /** Overall width of the ornament body, without the hanger. For an arch, its height: it is the taller way. */
   sizeMm: number;
   /** Sheet thickness, the same for all three layers. */
   thicknessMm: number;
@@ -32,7 +38,7 @@ export const FRAME_LIMITS = {
 } as const;
 
 export const DEFAULT_FRAME: FrameConfigV1 = {
-  shape: "bauble",
+  shape: "disc",
   sizeMm: FRAME_LIMITS.sizeMm.default,
   thicknessMm: FRAME_LIMITS.thicknessMm.default,
   kerfMm: FRAME_LIMITS.kerfMm.default,

@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { buildFrame, circle, clipPolygons, createModuleRegistry, DEFAULT_FRAME, defaultParams, frameContext, FRAME_SHAPES, MIN_FEATURE_MM, offsetPolygons, ornamentSvg, planOrnament, pointInPolygons, polygonArea, rectangle, ringCentroid, solid, unionPolygons, type DataIO, type Polygon } from "@ornaments/core";
-import { placeHole } from "./compose/hole.ts";
-import { fitHole, golfModule, MINIMUM_RADIUS_MM, OSM_ATTRIBUTION, proceduralCourse, proceduralHole, type HoleModel } from "./index.ts";
+import { buildFrame, circle, clipPolygons, createModuleRegistry, DEFAULT_FRAME, defaultParams, frameContext, CLASSIC_SHAPES, MIN_FEATURE_MM, offsetPolygons, ornamentSvg, planOrnament, pointInPolygons, polygonArea, rectangle, ringCentroid, solid, unionPolygons, type DataIO, type FrameContext, type Polygon } from "@ornaments/core";
+import { composeHole, placeHole } from "./compose/hole.ts";
+import { fitHole, golfModule, MINIMUM_RADIUS_MM, OSM_ATTRIBUTION, proceduralCourse, proceduralHole, type ComposeOptions, type CourseModel, type HoleModel } from "./index.ts";
 import { createRng } from "./rng.ts";
 
 const io: DataIO = { fetchJson: () => Promise.reject(new Error("Procedural courses make no requests.")) };
 const defaults = defaultParams(golfModule.params);
+
+/** The built-up composition, which the module no longer uses: it builds the hole up under a plaque, and that is tested in compose/layered.test.ts. */
+const builtUp = (course: CourseModel, number: number, frame: FrameContext, options: Partial<ComposeOptions> = {}) =>
+  composeHole(course.holes.find((hole) => hole.number === number)!, { title: course.name, showYardage: true, trees: true, ...options }, frame);
 
 describe("procedural course", () => {
   it("draws the same course from the same seed, and another from another", () => {
@@ -145,23 +149,24 @@ describe("golf module", () => {
   it("captions each hole and honours the yardage and tree settings", async () => {
     const values = { ...defaults, courseName: "Pine Hills" };
     const course = await golfModule.resolve(values, io);
-    const frame = frameContext(buildFrame(DEFAULT_FRAME));
+    const frame = frameContext(buildFrame({ ...DEFAULT_FRAME, shape: "arch" }));
     const item = { id: "hole-3", label: "Hole 3" };
     const hole = course.holes[2]!;
 
     const full = golfModule.compose(course, item, values, frame);
-    expect(full.texts.map((text) => text.text)).toEqual(["Pine Hills", `Hole 3 · Par ${hole.par} · ${hole.yards} yds`]);
+    expect(full.texts.map((text) => text.text)).toEqual([`Pine Hills · Par ${hole.par} · ${hole.yards} yds`]);
+    expect(full.regions.some((region) => region.id === "plaque" && region.overhang)).toBe(true);
     expect(full.engravings.some((engraving) => engraving.id === "trees" && engraving.paths.length > 10)).toBe(true);
 
     const bare = golfModule.compose(course, item, { ...values, showYardage: false, trees: false }, frame);
-    expect(bare.texts[1]?.text).toBe(`Hole 3 · Par ${hole.par}`);
+    expect(bare.texts.at(-1)?.text).toBe(`Pine Hills · Par ${hole.par}`);
     expect(bare.engravings.some((engraving) => engraving.id === "trees")).toBe(false);
   });
 
   // The promise the composition makes to core, checked across many drawn holes:
   // whatever the hole looks like, the frame plate comes out as one piece, the
   // tee and the green are there whole, and no hazard goes missing unseen.
-  it.each(FRAME_SHAPES)("builds every hole of several courses on a %s without losing a part", (shape) => {
+  it.each(CLASSIC_SHAPES)("builds every hole of several courses on a %s without losing a part", (shape) => {
     const config = { ...DEFAULT_FRAME, shape };
     const frame = buildFrame(config);
     const context = frameContext(frame);
@@ -171,7 +176,7 @@ describe("golf module", () => {
       const course = proceduralCourse("Test", 18, seed);
       for (const hole of course.holes) {
         const where = `seed ${seed} hole ${hole.number}`;
-        const design = golfModule.compose(course, { id: `hole-${hole.number}`, label: "" }, defaults, context);
+        const design = builtUp(course, hole.number, context);
         const plan = planOrnament(design, config);
         const pieces = (id: string) => plan.pieces.filter((piece) => piece.id === id || piece.id.startsWith(`${id}-`));
 
@@ -230,6 +235,11 @@ describe("golf module", () => {
     expect(golfModule.attribution?.(course)).toBe(OSM_ATTRIBUTION);
     expect(golfModule.attribution?.(await golfModule.resolve(defaults, io))).toBeUndefined();
 
+    // A course mapped without an outline is known by one of its holes.
+    await golfModule.resolve({ ...defaults, courseId: "hole/511", courseName: "Flying Horse North" }, api);
+    expect(asked[2]).toBe("/v1/courses/hole/511");
+    asked.pop();
+
     await expect(golfModule.resolve({ ...defaults, courseId: "../../etc/passwd" }, api)).rejects.toThrow(/not a course/);
     expect(asked).toHaveLength(2);
   });
@@ -238,9 +248,14 @@ describe("golf module", () => {
     const course = await golfModule.resolve(defaults, io);
     const plan = planOrnament(golfModule.compose(course, { id: "hole-1", label: "Hole 1" }, defaults, frameContext(buildFrame(DEFAULT_FRAME))), DEFAULT_FRAME);
     const svg = ornamentSvg(plan, { kerfMm: DEFAULT_FRAME.kerfMm });
-    expect(svg).toContain(`id="green"`);
+    expect(svg).toContain(`id="hole"`);
+    expect(svg).not.toContain(`id="green"`);
+    expect(svg).toContain(`id="plaque"`);
     expect(svg).not.toContain("<text");
-    expect(plan.pieces.find((piece) => piece.id === "frame")!.texts.map((text) => text.text)).toEqual(["Pine Hollow", expect.stringMatching(/^Hole 1 · Par \d · \d+ yds$/)]);
+    expect(plan.pieces.filter((piece) => piece.kind === "plate").map((piece) => piece.id)).toEqual(["back", "frame"]);
+    // "Hole 1" is left bare on an engraved plaque; the details are engraved along the rim.
+    expect(plan.pieces.find((piece) => piece.id === "plaque")!.fills.length).toBeGreaterThan(0);
+    expect(plan.pieces.find((piece) => piece.id === "frame")!.fills.length).toBeGreaterThan(10);
     expect(svg).not.toMatch(/NaN|undefined/);
   });
 });

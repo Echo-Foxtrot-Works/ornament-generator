@@ -11,6 +11,9 @@ export const MIN_FEATURE_MM = 1.5;
 const HANGER_RADIUS_MM = 4.5;
 const HANGER_HOLE_RADIUS_MM = 1.75;
 
+/** An arch's width, as a fraction of its height. */
+const ARCH_WIDTH = 0.68;
+
 export interface FrameGeometry {
   shape: FrameShape;
   sizeMm: number;
@@ -60,6 +63,12 @@ function bodyOutline(shape: FrameShape, size: number): Polygon[] {
     }
     case "shield":
       return rounded([solid(shieldOutline(size))], size * 0.05);
+    case "arch": {
+      // `size` is the height. A round top, straight sides, and a flat foot with eased corners.
+      const half = (ARCH_WIDTH * size) / 2;
+      const spring = -size / 2 + half;
+      return rounded(unionPolygons([solid(circle({ x: 0, y: spring }, half))], [solid(rectangle(-half, spring, half, size / 2))]), size * 0.05);
+    }
   }
 }
 
@@ -107,5 +116,5 @@ export function buildFrame(config: FrameConfigV1): FrameGeometry {
 }
 
 export function frameContext(frame: FrameGeometry): FrameContext {
-  return { artwork: { ...frame.artwork }, window: frame.window, minFeatureMm: MIN_FEATURE_MM };
+  return { artwork: { ...frame.artwork }, window: frame.window, ringWidthMm: frame.ringWidthMm, minFeatureMm: MIN_FEATURE_MM };
 }

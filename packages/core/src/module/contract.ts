@@ -96,25 +96,51 @@ export type ParamSchema<P> = { readonly [K in keyof P]: FieldFor<P[K]> };
  * - `back`: the solid plate everything is glued to; carries most engraving.
  * - `frame`: the ring with the hanger; artwork here is bridged to the ring.
  * - `accent`: small raised pieces glued on top.
+ * - `rim`: only in a design stacked as plates, and only if the module opens
+ *   it: a fourth plate over everything, of which a border and a panel are
+ *   usually all that is left. It is the one plate that may be larger than
+ *   the body: a region joined to it may hang over the edge.
+ * - `crown`: loose pieces glued on the rim plate, such as cut-out lettering.
  */
-export type LayerRole = "back" | "frame" | "accent";
+export type LayerRole = "back" | "frame" | "accent" | "rim" | "crown";
 
 export interface DesignRegion {
   id: string;
   /** Shown in the parts list and used as the SVG group name. */
   name: string;
-  /** The back plate is always solid, so regions live on the two layers above it. */
-  layer: "frame" | "accent";
+  /**
+   * The back plate is always solid, so regions live on the layers above it.
+   * On `rim` a region is either `open`, a hole in the rim plate, or `frame`,
+   * joined to it and free to overhang the body. On `crown` every region is glued.
+   */
+  layer: "frame" | "accent" | "rim" | "crown";
   polygons: Polygon[];
   /**
    * How a `frame`-layer region is held. Ignored on `accent`, where every piece is glued.
    * - `frame`: part of the frame plate. Core unions it with the ring, so it must
-   *   reach the ring; an island that does not is dropped with a warning.
+   *   reach the ring; an island that does not is dropped with a warning. In a
+   *   design stacked as plates the plate is the whole body already, and this adds nothing.
    * - `glue`: a loose inlay inside the window, glued to the back plate. Core cuts
    *   a matching pocket wherever it meets the frame plate.
+   * - `open`: no piece at all, but a hole through the plate of its layer, so
+   *   the layer below shows: water cut through a fairway. On `frame` that
+   *   works in any design. On `accent` it opens the top plate and on `rim`
+   *   the rim plate, which only a design stacked as plates has; elsewhere it
+   *   is ignored. There is a rim plate only if a region opens or joins one.
+   * - `paint`: no piece and no hole, but an area of whatever pieces of its
+   *   layer it lies on, to be coloured by hand after cutting: a green, a
+   *   bunker. Core scores its outline there, which also keeps ink from
+   *   running, and records the area so a preview can show the colour.
    * Core engraves the outline of every loose piece on what lies below it.
    */
-  attach: "frame" | "glue";
+  attach: "frame" | "glue" | "open" | "paint";
+  /**
+   * For a glued piece that is meant to be larger than the ornament: it is not
+   * trimmed to the body or the window, so it may hang over the edge, like a
+   * banner across the front. It must still rest on something; core warns when
+   * less than half of it does.
+   */
+  overhang?: boolean;
   /**
    * Palette key for the preview and for grouping pieces by sheet colour, e.g. "green".
    * A region with `attach: "frame"` takes the frame plate's material instead.
@@ -141,17 +167,49 @@ export interface DesignEngraving {
 
 export interface DesignText {
   id: string;
-  /** Captions go on a plate. Accents are small loose pieces with no fixed place for a line of text. */
-  layer: "back" | "frame";
-  /** Core decides where each role sits on the chosen frame shape. */
+  /**
+   * Captions go on a plate, unless `on` names a region. `accent` is the top
+   * plate of a design stacked as plates and `rim` its rim plate; where there
+   * is no such plate, the nearest one under it.
+   */
+  layer: LayerRole;
+  /** Core decides where each role sits on the chosen frame shape, unless `at` says. */
   role: "title" | "caption" | "badge";
   text: string;
+  /**
+   * The id of a region whose piece carries the line instead of a plate: a
+   * plaque, say. The line is engraved only where that region's material is,
+   * and is shrunk to fit it. `layer` is then ignored. Needs `at`.
+   */
+  on?: string;
+  /**
+   * Where the line goes, when the module knows better than the role does:
+   * the centre of its baseline in ornament space, and the size (the font's
+   * em) it should have if it fits.
+   */
+  at?: { x: number; y: number; sizeMm: number };
 }
 
 export interface OrnamentDesign {
   regions: DesignRegion[];
   engravings: DesignEngraving[];
   texts: DesignText[];
+  /**
+   * How the layers are built.
+   * - `ring` (the default): a solid back, a frame plate that is the ring plus
+   *   whatever artwork is bridged to it, and loose pieces.
+   * - `plates`: every layer is a plate of the whole body, and the artwork is
+   *   cut into them from the top with `attach: "open"`, so each shows the one
+   *   below. Nothing may be cut into the ring, so each plate stays one piece.
+   *   Top down: `rim` (if opened), `accent`, `frame`, `back`.
+   */
+  stack?: "ring" | "plates";
+  /**
+   * Palette keys for the plates, where the layer's own name is not the colour
+   * wanted: a back plate that is seen as water, say. `accent` and `rim` are
+   * the upper plates of a design stacked as plates.
+   */
+  plates?: Partial<Record<LayerRole, string>>;
 }
 
 // ---------------------------------------------------------------------------
@@ -182,6 +240,8 @@ export interface FrameContext {
    * should check it against this.
    */
   window: Polygon[];
+  /** How wide the ring round the window is: room for a line of small lettering along it. */
+  ringWidthMm: number;
   /** Narrowest strip that survives cutting; thinner features should be merged or engraved. */
   minFeatureMm: number;
 }
