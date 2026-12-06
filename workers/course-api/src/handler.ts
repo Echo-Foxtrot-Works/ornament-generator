@@ -25,6 +25,8 @@ export interface Env {
   /** OpenStreetMap's own API: the fallback when no Overpass server answers. */
   OSM_API_ORIGIN: string;
   UPSTREAM_USER_AGENT: string;
+  /** The commit this version was deployed from. CI passes it to `wrangler deploy`; a deploy by hand has none. */
+  DEPLOYMENT_COMMIT?: string;
   REQUEST_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 
@@ -757,7 +759,8 @@ function clientKey(request: Request): string {
 
 async function route(request: Request, env: Env, deps: Deps): Promise<Response> {
   const url = new URL(request.url);
-  if (url.pathname === "/health") return json({ ok: true });
+  // With the commit it was deployed from, when the deploy named one: how CI knows the new version is the one answering.
+  if (url.pathname === "/health") return json({ ok: true, ...(env.DEPLOYMENT_COMMIT ? { commit: env.DEPLOYMENT_COMMIT } : {}) }, 200, { "cache-control": "no-store" });
   if (request.method !== "GET") throw new HttpError(405, "Only GET is supported.");
 
   if (env.REQUEST_LIMITER) {

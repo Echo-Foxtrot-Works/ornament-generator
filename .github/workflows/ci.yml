@@ -1,40 +1,137 @@
-name: CI
+name: CI and Worker Deploy
 
+# Every push and pull request is verified. A push to main that passes is then
+# deployed to Cloudflare, and the Atomm package built against the deployed API
+# is kept as an artifact, which release-atomm.yml publishes.
 on:
   push:
     branches: [main]
   pull_request:
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  PRODUCTION_URL: https://ornaments.echofoxtrot.works
+
 jobs:
   verify:
+    name: Lint, typecheck, test and build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # A newer push to the same branch or pull request replaces this run. Only this job: a deploy is never cancelled part-way.
+    concurrency:
+      group: verify-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
       - name: Build the public site
         run: npm run build
         env:
           VITE_SITE_ENV: production
+
       - name: Check the public build can be deployed
         run: node scripts/write-static-headers.mjs --check
+
       - name: Bundle the Worker without deploying it
         run: npm run build -w @ornaments/course-api
+
       - name: Build and check the Atomm package
         run: npm run build:atomm && node scripts/verify-atomm-dist.mjs --require-api
         env:
-          VITE_COURSE_API_URL: https://ornaments.echofoxtrot.works
+          VITE_COURSE_API_URL: ${{ env.PRODUCTION_URL }}
+
+  deploy:
+    name: Deploy to Cloudflare
+    needs: verify
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The Cloudflare credentials live in this environment, which only main may use.
+    environment:
+      name: production
+      url: ${{ env.PRODUCTION_URL }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      # The Worker serves the studio as static files from the same origin, so the site is built here and uploaded with it.
+      - name: Build the public site
+        run: npm run build
+        env:
+          VITE_SITE_ENV: production
+
+      - name: Check the build being deployed
+        run: node scripts/write-static-headers.mjs --check
+
+      # Deploy with the wrangler the lockfile pins, the one the dry run in verify used.
+      - name: Resolve wrangler version
+        id: wrangler
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/wrangler'].version")" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy the site and the course API
+        uses: cloudflare/wrangler-action@ebbaa1584979971c8614a24965b4405ff95890e0 # v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: workers/course-api
+          wranglerVersion: ${{ steps.wrangler.outputs.version }}
+          command: deploy --var DEPLOYMENT_COMMIT:${{ github.sha }}
+
+      - name: Smoke test what is now live
+        run: node scripts/verify-deployment.mjs
+        env:
+          DEPLOYMENT_URL: ${{ env.PRODUCTION_URL }}
+          EXPECTED_COMMIT: ${{ github.sha }}
+
+  package-atomm:
+    name: Package Atomm release
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: atomm-package-production
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      # Built after the deploy, against the API it has to call: the package cannot call its own host.
+      - name: Build, verify and zip the Atomm package
+        run: npm run package:atomm
+        env:
+          VITE_COURSE_API_URL: ${{ env.PRODUCTION_URL }}
+
+      - name: Upload the Atomm package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ornament-generator-atomm-${{ github.sha }}
+          path: |
+            ornament-generator-atomm-v*.zip
+            ornament-generator-atomm-v*.zip.sha256
+          if-no-files-found: error
+          retention-days: 30

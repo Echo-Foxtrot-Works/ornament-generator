@@ -587,6 +587,16 @@ describe("access", () => {
     expect(response.headers.get("vary")).toBe("Origin");
   });
 
+  it("says in /health which commit it was deployed from, when the deploy named one, and never lets that be cached", async () => {
+    const { deps, calls } = world(() => Response.json([]));
+    const plain = await handle(get("/health"), env, deps);
+    expect(await body(plain)).toEqual({ ok: true });
+    const named = await handle(get("/health"), { ...env, DEPLOYMENT_COMMIT: "abc123" }, deps);
+    expect(await body(named)).toEqual({ ok: true, commit: "abc123" });
+    expect(named.headers.get("cache-control")).toBe("no-store");
+    expect(calls).toHaveLength(0);
+  });
+
   it("marks its JSON as JSON only, whether it is an answer, an error or a cached copy", async () => {
     const found = world(() => Response.json([place({})]));
     const responses = [
