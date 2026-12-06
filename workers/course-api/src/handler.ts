@@ -253,11 +253,15 @@ function courses(places: NominatimPlace[]): CourseResult[] {
 /** The words of a name that tell one course from another: not "golf", "club" or "the". */
 const COMMON_WORDS = new Set(["golf", "club", "course", "courses", "links", "country", "resort", "the", "and", "at", "of"]);
 const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 2 && !COMMON_WORDS.has(word));
-/** Whether a name answers a search: it shares a telling word with it. A search with no telling word is answered by anything. */
+/**
+ * Whether a name answers a search: it has every telling word of it. One shared
+ * word is not enough: "The Club at Flying Horse" is not "Flying Horse North",
+ * and taking it for an answer hid the course that was asked for. A search with
+ * no telling word is answered by anything.
+ */
 function answers(query: string, name: string): boolean {
-  const asked = words(query);
   const named = new Set(words(name));
-  return !asked.length || asked.some((word) => named.has(word));
+  return words(query).every((word) => named.has(word));
 }
 
 interface Box {
