@@ -42,6 +42,25 @@ describe("setLocale and t", () => {
   });
 });
 
+describe("a language file that does not arrive", () => {
+  it("leaves the studio in English instead of failing", async () => {
+    // What a visitor gets when the file 404s mid-deploy or the connection drops: the import rejects.
+    vi.resetModules();
+    vi.doMock("#lib/i18n/messages/de.json", () => {
+      throw new Error("Failed to fetch dynamically imported module");
+    });
+    const fresh = await import("#lib/i18n/i18n.ts");
+    expect(await fresh.setLocale("de")).toBe("en");
+    expect(fresh.currentLocale()).toBe("en");
+    expect(fresh.t("params.reset")).toBe("Reset");
+    // Another language still loads afterwards.
+    expect(await fresh.setLocale("fr")).toBe("fr");
+    expect(fresh.t("params.reset")).not.toBe("Reset");
+    vi.doUnmock("#lib/i18n/messages/de.json");
+    vi.resetModules();
+  });
+});
+
 describe("detectLocale", () => {
   const sdk = (getLocale: () => Promise<string>) => ({ atomm: { app: { getLocale } }, location: { search: "" }, setTimeout, clearTimeout });
 

@@ -158,7 +158,7 @@ Known gaps in what is built:
 - Planning runs on the main thread (about 15 ms a hole). The studio spreads the set strip over ticks; a Web Worker is the real fix.
 - The project is saved into the export package but cannot be loaded back yet.
 - The translations have not been reviewed by native speakers, and the README inside a download is English only.
-- Real holes: the spine runs through the actual tee and green, and stray fairways and parts cut off by a hazard are tied back to it. Of 208 builds of three real courses, two still drop a small sliver with a `detached` warning (Torrey Pines South hole 1 on hexagon and shield); the cause is not yet found.
+- Real holes were checked by building five real courses (Old Course, Pebble Beach, both Torrey Pines courses, Treasure Hills) at five sizes on four shapes, 1760 ornaments, with one frame plate and no warning in any. That is five courses, not a guarantee: the fixture-free test in `compose/hole.test.ts` covers the cases they exposed. A stranded speck of frame under 9 mm² is dropped by the planner without a warning.
 - Sheet packing is by rows. Round ornaments waste the corners; a nesting solver would fit more per sheet.
 - OpenStreetMap multipolygons are read by their closed outer rings only. Holes that share a fairway (as on links courses) get the fairway on one of them.
 

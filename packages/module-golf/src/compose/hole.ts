@@ -1,4 +1,4 @@
-import { circle, clipPolygons, offsetPolygons, pointInPolygons, rectangle, ringCentroid, solid, strokeLines, unionPolygons, type DesignEngraving, type DesignRegion, type FrameContext, type OrnamentDesign, type Point2D, type Polygon } from "@ornaments/core";
+import { circle, clipPolygons, offsetPolygons, pointInPolygons, polygonArea, rectangle, ringCentroid, solid, strokeLines, unionPolygons, type DesignEngraving, type DesignRegion, type FrameContext, type OrnamentDesign, type Point2D, type Polygon } from "@ornaments/core";
 import type { HoleModel } from "../model.ts";
 import { createRng } from "../rng.ts";
 import { fitHole } from "./fit.ts";
@@ -14,6 +14,8 @@ export interface ComposeOptions {
 const BAND_TOP = 0.22;
 /** How much each side of a fairway is widened, as a fraction of the artwork width. */
 const FAIRWAY_GROW = 0.035;
+/** A stranded part of the strip smaller than this is a crumb, in square millimetres: under about 3 mm across. */
+const CRUMB_MM2 = 10;
 /** Grass left showing around the green and the tee, so they read as sitting on the hole. */
 const APRON_MM = 1.2;
 
@@ -49,25 +51,33 @@ export function composeHole(hole: HoleModel, options: ComposeOptions, frame: Fra
   const lines = spine.length ? [spine, ...[...fitted.fairways, ...fitted.greens, ...fitted.tees].flatMap((polygon) => tie(polygon, spine))] : [];
   // At true scale a fairway is barely wider than the spine, and the hole reads as a noodle. Fatten it.
   const fairways = offsetPolygons(fitted.fairways, FAIRWAY_GROW * width);
+  // What the cut will keep of a shape: nothing narrower than the minimum feature. The planner applies the
+  // same rule, so judging connections on anything else would miss what it then finds.
+  const cuttable = (polygons: Polygon[]) => offsetPolygons(offsetPolygons(polygons, -frame.minFeatureMm / 2), frame.minFeatureMm / 2);
   const layout = () => {
     const strip = unionPolygons(fairways, strokeLines(lines, spineHalfWidth), offsetPolygons([...fitted.greens, ...fitted.tees], APRON_MM));
     // A hazard may bite into the strip but never through a line, and never under the green or into the band.
     const keepClear = unionPolygons(strokeLines(lines, spineHalfWidth - 1), offsetPolygons(fitted.greens, 0.5), band);
-    const inlay = (polygons: Polygon[]) => clipPolygons(polygons, keepClear, "difference");
+    const inlay = (polygons: Polygon[]) => cuttable(clipPolygons(polygons, keepClear, "difference"));
     return { strip, water: inlay(fitted.water), bunkers: inlay(fitted.bunkers) };
   };
-  let { strip, water, bunkers } = layout();
-  // A hazard's pocket can still cut a lobe of fairway off from the rest. Tie each such part back, and
-  // lay the hole out again with the new ties protected. Twice is enough: a tie cannot be cut.
-  for (let pass = 0; pass < 2 && spine.length; pass += 1) {
-    // Shrunk by half the minimum feature, as the cut will be: a neck thinner than that does not hold.
-    const parts = offsetPolygons(clipPolygons(strip, [...water, ...bunkers], "difference"), -frame.minFeatureMm / 2);
+  /** The parts of the strip that hazard pockets leave with no way to the spine. */
+  const strandedParts = (strip: Polygon[], pockets: Polygon[]) => {
     const main = strokeLines([spine], 0.5);
-    const cutOff = parts.filter((part) => !clipPolygons([part], main, "intersection").length);
-    if (!cutOff.length) break;
-    lines.push(...cutOff.flatMap((part) => tie(part, spine)));
+    return cuttable(clipPolygons(strip, pockets, "difference")).filter((part) => !clipPolygons([part], main, "intersection").length);
+  };
+  let { strip, water, bunkers } = layout();
+  // A hazard's pocket can cut a lobe of fairway off from the rest. Tie each such part back, and lay
+  // the hole out again with the new ties protected. Twice is enough: a tie cannot be cut.
+  for (let pass = 0; pass < 2 && spine.length; pass += 1) {
+    const lobes = strandedParts(strip, [...water, ...bunkers]).filter((part) => polygonArea([part]) >= CRUMB_MM2);
+    if (!lobes.length) break;
+    lines.push(...lobes.flatMap((part) => tie(part, spine)));
     ({ strip, water, bunkers } = layout());
   }
+  // What is left stranded is crumbs: a speck of fairway between two bunkers side by side. Not worth a
+  // tie, and too small to glue. It goes to the pocket, so the two bunkers share one.
+  if (spine.length) strip = clipPolygons(strip, offsetPolygons(strandedParts(strip, [...water, ...bunkers]), 0.2), "difference");
 
   const regions: DesignRegion[] = [
     { id: "band", name: "Caption band", layer: "frame", attach: "frame", material: "fairway", polygons: band },

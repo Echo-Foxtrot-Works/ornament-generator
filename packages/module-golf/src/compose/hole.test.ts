@@ -13,6 +13,8 @@ const CASES: Record<string, HoleModel> = {
   "a tee mapped 20 m beside the start": hole([{ x: 0, y: 0 }, { x: 0, y: 100 }], { tees: [box(-20, 0, 4)], greens: [box(0, 100, 8)] }),
   "a dogleg's fairway drawn 75 m off the straight line between tee and green": hole([{ x: 0, y: 0 }, { x: 0, y: 300 }], { par: 4, tees: [box(0, -3, 4)], greens: [box(0, 300, 9)], fairways: [box(75, 150, 15, 100)] }),
   "two tees and a second green beyond the first": hole([{ x: 0, y: 0 }, { x: 0, y: 150 }], { tees: [box(0, 0, 4), box(-18, 12, 4)], greens: [box(0, 150, 8), box(10, 190, 7)] }),
+  // Torrey Pines South's first hole: the speck of fairway between the two would otherwise be an island.
+  "two bunkers side by side at the fairway's edge": hole([{ x: 0, y: 0 }, { x: 0, y: 400 }], { par: 4, tees: [box(0, -3, 4)], greens: [box(0, 400, 9)], fairways: [box(0, 220, 18, 150)], bunkers: [box(-17, 250, 5), box(-17, 262.5, 5)] }),
   "everything off the line at once": hole([{ x: 0, y: 0 }, { x: 0, y: 120 }], { tees: [box(15, -5, 4)], greens: [box(-22, 125, 8)], fairways: [box(30, 60, 8, 25)], bunkers: [box(-30, 55, 5)] }),
 };
 

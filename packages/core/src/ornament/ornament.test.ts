@@ -171,6 +171,18 @@ describe("planOrnament", () => {
     expect(floating.warnings.map((warning) => warning.code)).toEqual(["detached"]);
   });
 
+  it("drops a speck left between two pockets without a warning, and still reports a real part", () => {
+    // Two inlays 1.9 mm apart on a strip narrower than they are: the gap between them is a 1.9 x 4 mm
+    // island of the strip, cut off above and below. Too small to be a part anyone meant.
+    const strip = region("strip", "frame", "frame", rectangle(-2, -50, 2, 50));
+    const pockets = [region("a", "frame", "glue", rectangle(-8, -10, 8, -0.95)), region("b", "frame", "glue", rectangle(-8, 0.95, 8, 10))];
+    const speck = planOrnament({ regions: [strip, ...pockets], engravings: [], texts: [] }, disc);
+    expect(speck.warnings).toEqual([]);
+    // The same with the inlays 6 mm apart leaves a 6 x 4 mm island: that one is reported.
+    const apart = [region("a", "frame", "glue", rectangle(-8, -10, 8, -3)), region("b", "frame", "glue", rectangle(-8, 3, 8, 10))];
+    expect(planOrnament({ regions: [strip, ...apart], engravings: [], texts: [] }, disc).warnings.map((warning) => warning.code)).toEqual(["detached"]);
+  });
+
   it("returns just the two plates for an empty design", () => {
     const empty = planOrnament({ regions: [], engravings: [], texts: [] }, disc);
     expect(empty.pieces.map((candidate) => candidate.id)).toEqual(["back", "frame"]);

@@ -241,6 +241,7 @@
           {:else}
             <p>{t("export.listing")}</p>
           {/if}
+          {#if studio.attribution}<p>{label(studio.attribution)}</p>{/if}
         </div>
       {/if}
 
@@ -264,7 +265,8 @@
           <button type="button" aria-label={t("zoom.in")} onclick={() => zoomBy(ZOOM.step)}><Icon name="plus" /></button>
           <button type="button" aria-label={t("zoom.fit")} onclick={fit}><Icon name="fit" /></button>
         </div>
-        {#if studio.attribution}<p class="canvas-credit">{label(studio.attribution)}</p>{/if}
+        <!-- In the Export view the facts plate takes this corner, and carries the credit itself. -->
+        {#if studio.attribution && view !== "export"}<p class="canvas-credit">{label(studio.attribution)}</p>{/if}
       </div>
     </main>
 

@@ -6,6 +6,8 @@ import type { Point2D, Polygon } from "../types.ts";
 import { missingCharacters, outlineText, textWidth } from "../text/outline.ts";
 import { buildFrame, MIN_FEATURE_MM, type FrameGeometry } from "./frame.ts";
 
+/** A detached part of the frame layer smaller than this, a square two minimum features across, is dropped without comment. */
+const SPECK_MM2 = (2 * MIN_FEATURE_MM) ** 2;
 /** An accent piece needs at least this share of its area resting on the layer below. */
 const MIN_SUPPORT = 0.5;
 
@@ -130,8 +132,11 @@ export function planOrnament(design: OrnamentDesign, config: FrameConfigV1): Orn
   const onRing = (island: Polygon) => polygonArea(clipPolygons([island], frame.ring, "intersection"));
   const islands = withoutSlivers(clipPolygons(joined, pockets, "difference")).sort((left, right) => onRing(right) - onRing(left));
   const framePlate = islands.slice(0, 1);
-  if (islands.length > 1) {
-    warnings.push({ code: "detached", message: `${islands.length - 1} part(s) of the frame layer do not reach the ring and were left out. Bridge them to the ring or make them glued pieces.`, values: { count: islands.length - 1 } });
+  // Left out, and worth telling the module's author about, unless it is a speck: where pockets nearly
+  // touch, the rounding of the minimum-feature rule can leave a crumb between them that nobody drew.
+  const detached = islands.slice(1).filter((island) => polygonArea([island]) >= SPECK_MM2);
+  if (detached.length) {
+    warnings.push({ code: "detached", message: `${detached.length} part(s) of the frame layer do not reach the ring and were left out. Bridge them to the ring or make them glued pieces.`, values: { count: detached.length } });
   }
 
   const frameLevel = unionPolygons(framePlate, pockets);
