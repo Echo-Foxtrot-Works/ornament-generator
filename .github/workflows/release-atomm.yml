@@ -1,0 +1,89 @@
+name: Publish Atomm release
+
+# The Atomm package releases under the repository's version. When a CI run on
+# main has deployed and packaged, that run's package is published as
+# atomm-v<version>, unless that release already exists: a push that does not
+# change the version publishes nothing. A manual run can publish a named
+# run's package, for example to retry after a failure.
+on:
+  workflow_run:
+    workflows: ["CI and Worker Deploy"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: Successful main CI run ID that holds the Atomm package
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-atomm-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+       contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.ci_run_id || github.event.workflow_run.id }}
+    steps:
+      # The run is looked up rather than trusted from the event, so a manual run cannot publish a pull request's build.
+      - name: Check the CI run and find its commit
+        id: run
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
+          test "$(jq -r .path "$RUNNER_TEMP/run.json")" = ".github/workflows/ci.yml"
+          test "$(jq -r .head_branch "$RUNNER_TEMP/run.json")" = "main"
+          test "$(jq -r .conclusion "$RUNNER_TEMP/run.json")" = "success"
+          jq -e '.event == "push" or .event == "workflow_dispatch"' "$RUNNER_TEMP/run.json" > /dev/null
+          echo "sha=$(jq -r .head_sha "$RUNNER_TEMP/run.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the commit that was built
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.run.outputs.sha }}
+          persist-credentials: false
+
+      - name: Choose the tag
+        id: target
+        run: |
+          VERSION="$(jq -r .version package.json)"
+          TAG="atomm-v$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "$TAG is already published."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch and check the package
+        if: steps.target.outputs.skip != 'true'
+        env:
+          SHA: ${{ steps.run.outputs.sha }}
+          VERSION: ${{ steps.target.outputs.version }}
+        run: |
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "ornament-generator-atomm-$SHA" --dir "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/package"
+          test -f "ornament-generator-atomm-v$VERSION.zip"
+          sha256sum --check "ornament-generator-atomm-v$VERSION.zip.sha256"
+
+      - name: Publish the release
+        if: steps.target.outputs.skip != 'true'
+        env:
+          SHA: ${{ steps.run.outputs.sha }}
+          TAG: ${{ steps.target.outputs.tag }}
+          VERSION: ${{ steps.target.outputs.version }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "Atomm package $VERSION" \
+            --notes "The Ornament Generator packaged for Atomm, built from $SHA against https://ornaments.echofoxtrot.works. Upload the zip to Atomm as it is; the .sha256 file beside it is its checksum." \
+            "$RUNNER_TEMP/package/ornament-generator-atomm-v$VERSION.zip" "$RUNNER_TEMP/package/ornament-generator-atomm-v$VERSION.zip.sha256"
