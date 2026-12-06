@@ -9,10 +9,6 @@ dist/
 .env
 .env.local
 *.zip
-*.zip.sha256
-coverage/
-playwright-report/
-test-results/
 .DS_Store
 
 # Claude Code worktrees (full checkouts; never commit).

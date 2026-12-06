@@ -144,7 +144,7 @@
   }
 
   const lookups = $derived(paramFields(studio.module.params).filter((entry): entry is [string, LookupField] => entry[1].kind === "lookup"));
-  const cutSheet = $derived(studio.current ? ornamentSvg(studio.current, { kerfMm: studio.frame.kerfMm }) : undefined);
+  const cutSheet = $derived(studio.current ? ornamentSvg(studio.current, { kerfMm: studio.frame.kerfMm, credit: studio.attribution }) : undefined);
   const cutSheetUrl = $derived(cutSheet ? `data:image/svg+xml,${encodeURIComponent(cutSheet)}` : undefined);
   const looseCount = $derived(studio.current?.pieces.filter((piece) => piece.kind === "loose").length ?? 0);
   const entries = $derived(planned && planned.items === studio.items ? planned.entries : undefined);
@@ -340,6 +340,10 @@
             </div>
           </div>
           {#if studio.attribution}<p class="rail-credit">{label(studio.attribution)}</p>{/if}
+          <!-- The notices of the software and typeface this is built with. A file the build writes beside the
+               page, not a route, so there is nothing to resolve: the bare relative name is right wherever the page is served from. -->
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+          <a class="rail-credit" href="licenses.txt" target="_blank" rel="noopener">{t("credits.licences")}</a>
         </div>
       </div>
     </aside>

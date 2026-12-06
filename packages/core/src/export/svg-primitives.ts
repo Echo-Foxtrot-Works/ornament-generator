@@ -65,3 +65,12 @@ export function uniqueNames(): (name: string) => string {
     return candidate;
   };
 }
+
+/**
+ * A credit carried inside an SVG as its description: not drawn, not cut, and
+ * read by any viewer that shows a file's details. A file made from licensed
+ * data has to say so wherever it goes, and one ornament is often sent alone.
+ */
+export function creditElement(credit: string | undefined): string {
+  return credit?.trim() ? `<desc>${escapeXml(credit.trim())}</desc>` : "";
+}

@@ -57,14 +57,16 @@ function readme(entries: readonly SetEntry[], sheets: readonly Sheet[], options:
  * app's job, so core stays free of an archive library.
  */
 export function exportPackage(entries: readonly SetEntry[], options: PackageOptions): PackageFile[] {
-  const sheets = materialSheets(entries, options);
+  // Every SVG carries the credit itself: files are passed on one at a time, without ATTRIBUTION.txt.
+  const drawing = { ...options, credit: options.attribution };
+  const sheets = materialSheets(entries, drawing);
   const digits = String(entries.length).length;
   // The running number in front keeps an ornament's file name unique even when ids read alike once made safe.
   return [
     { path: "README.txt", text: readme(entries, sheets, options) },
     ...(options.attribution ? [{ path: "ATTRIBUTION.txt", text: `${options.attribution}\n` }] : []),
     ...(options.project ? [{ path: "project.json", text: `${JSON.stringify(options.project, null, 2)}\n` }] : []),
-    ...entries.map((entry, index) => ({ path: `ornaments/${String(index + 1).padStart(digits, "0")}-${safeName(entry.item.id)}.svg`, text: ornamentSvg(entry.plan, options) })),
+    ...entries.map((entry, index) => ({ path: `ornaments/${String(index + 1).padStart(digits, "0")}-${safeName(entry.item.id)}.svg`, text: ornamentSvg(entry.plan, drawing) })),
     ...sheets.map((sheet) => ({ path: `sheets/${sheet.fileName}`, text: sheet.svg })),
   ];
 }

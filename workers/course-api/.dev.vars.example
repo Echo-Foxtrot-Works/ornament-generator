@@ -1,0 +1,3 @@
+# Copy to .dev.vars (untracked) to change a Worker variable for local development only.
+# Say who you are to the map services while developing:
+UPSTREAM_USER_AGENT="ornament-generator-dev/0.1 (+https://example.com/your-contact-page)"

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
   pull_request:
 
 concurrency:
@@ -15,6 +15,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,5 +30,11 @@ jobs:
         run: npm run build
         env:
           VITE_SITE_ENV: production
+      - name: Check the public build can be deployed
+        run: node scripts/write-static-headers.mjs --check
+      - name: Bundle the Worker without deploying it
+        run: npm run build -w @ornaments/course-api
       - name: Build and check the Atomm package
-        run: npm run build:atomm && npm run verify:atomm
+        run: npm run build:atomm && node scripts/verify-atomm-dist.mjs --require-api
+        env:
+          VITE_COURSE_API_URL: https://ornaments.echofoxtrot.works

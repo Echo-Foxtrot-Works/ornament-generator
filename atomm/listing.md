@@ -21,7 +21,7 @@ A keepsake for the golfer on your list: one ornament per hole, with the fairway,
 What it makes
 • A three-layer ornament for each hole: an engraved back plate, a frame carrying the fairway and caption, and a raised green and tee
 • Bunkers and water inlaid flush with the fairway
-• A full set for the course: 9, 18 or however many holes it has
+• A full set for the course: 9, 18 or however many holes it has, up to 36
 • Real courses: search by club name and load the layout from OpenStreetMap
 • Invented courses from a seed, so every one is different and repeatable
 
@@ -45,7 +45,7 @@ Materials
 Notes
 Real course layouts come from OpenStreetMap volunteers, so detail varies and some courses have no hole-by-hole layout yet. Map data © OpenStreetMap contributors (ODbL).
 
-**Licence:** to be decided.
+**Licence:** the licence shown on the Atomm listing is still to be chosen. The source code is MIT (`LICENSE`); map data stays under ODbL.
 
 ## Media still to make
 

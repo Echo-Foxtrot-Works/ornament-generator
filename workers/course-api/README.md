@@ -52,7 +52,7 @@ The tests pass in the network and the cache as arguments, so they run in plain N
 
 ## Deployment
 
-Live at **https://ornaments.echofoxtrot.works** since 2026-12-06: one Worker, `ornament-generator`, in the Cloudflare account that holds the `echofoxtrot.works` zone. It serves the studio as static files and this API on `/v1`, so the studio calls the API same-origin.
+Live at **https://ornaments.echofoxtrot.works** since 2026-12-06: one Worker, `ornament-generator`, in the Cloudflare account that holds the `echofoxtrot.works` zone. The account id is not in `wrangler.jsonc`: wrangler reads `CLOUDFLARE_ACCOUNT_ID` from the environment or from an untracked `.env` here (copy `.env.example`). To send your own User-Agent to the map services while developing, copy `.dev.vars.example` to `.dev.vars`. It serves the studio as static files and this API on `/v1`, so the studio calls the API same-origin.
 
 ```bash
 npm run deploy    # from the repo root: builds the public site, then `wrangler deploy`

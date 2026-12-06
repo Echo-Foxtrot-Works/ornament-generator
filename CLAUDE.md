@@ -42,18 +42,30 @@ npm run deploy       # build the public site and deploy it with the API to ornam
 | The 3D preview | `apps/generator/src/lib/studio/scene3d.ts`, the only file that imports three.js |
 | What Atomm requires and where we stand | `atomm/review-readiness.md`; update it when a requirement is met or checked |
 
-## Rules the linter and CI enforce
+## Rules
 
-- Import workspace packages by name (`@ornaments/core`, `@ornaments/module-golf`), never by path into another package's `src/`.
-- Packages are pure: no Svelte, DOM, `fetch`, storage or platform imports. A module reaches the network only through the `DataIO` passed to `resolve`.
-- Core never imports a module. Modules import core. The app imports both.
-- Inside the generator, import across folders as `#lib/<folder>/<file>.ts`.
+Enforced: `npm run lint` or `npm test` fails if you break one.
+
+- Import workspace packages by name (`@ornaments/core`, `@ornaments/module-golf`), never by path into another package's `src/`. (lint)
+- Packages are pure: no Svelte, three.js, SvelteKit or platform imports, and no `window`, `document`, `fetch`, storage or sockets. A module reaches the network only through the `DataIO` passed to `resolve`. (lint)
+- Core never imports a module. Modules import core. The app imports both. (lint)
+- Only `packages/core/src/geometry/` imports `clipper-lib`; only `scene3d.ts` imports three.js; only `lib/studio/io.ts` calls `fetch`. (lint)
+- Inside the generator, import across folders as `#lib/<folder>/<file>.ts`, never with `../`. (lint)
+- Colours in the studio's own styles come only through `--color-*` tokens. (`scripts/studio-style.test.mjs`)
+- A new or changed string needs all 17 other language files updated in the same change. (catalogue tests)
+- Exports never contain live `<text>`. (core test)
+- Tests cannot reach the network: `vitest.setup.mjs` replaces `fetch` with one that fails. The Worker's tests pass the network in as an argument; the golf parser's tests use a made-up course.
+
+Conventions: nothing checks these, so you must.
+
 - `ProjectConfigV1` is versioned: an incompatible change needs a new version and a migration, never a silent reinterpretation.
 - A module's `id` is permanent once released; saved projects refer to it.
-- The studio's markup follows Atomm's layout-3 template and design.md (control heights 24/28/32/40, radii 4/6/8/12, colours only through `--color-*` tokens). Read both before changing the layout.
-- No user-visible string is written in a component. The studio's go in `apps/generator/src/lib/i18n/messages/en.json` and are read with `t()`; a module's stay in English in the module, are listed in its `locales/en.json`, and are shown with `tm()`. A new or changed string needs all 17 other language files updated in the same change, or the catalogue tests fail. Open `?locale=qps-ploc` to see anything that escaped.
+- The studio's markup follows Atomm's layout-3 template and design.md (control heights 24/28/32/40, radii 4/6/8/12). Read both before changing the layout.
+- No user-visible string is written in a component. The studio's go in `apps/generator/src/lib/i18n/messages/en.json` and are read with `t()`; a module's stay in English in the module, are listed in its `locales/en.json`, and are shown with `tm()`. Open `?locale=qps-ploc` to see anything that escaped.
 - Tests sit beside the code they cover.
-- Tests never call the public map services. The Worker's tests pass the network in as an argument; the golf parser's tests use a made-up course.
+- The Cloudflare account id stays out of the repo: it lives in the untracked `workers/course-api/.env`.
+
+CI (`.github/workflows/ci.yml`) runs lint, typecheck, tests and both builds, but has never run: the repository has no remote.
 
 ## Verifying a change
 

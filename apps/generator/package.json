@@ -2,13 +2,14 @@
   "name": "@ornaments/generator",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "imports": {
     "#lib/*": "./src/lib/*"
   },
   "scripts": {
     "dev": "svelte-kit sync && vite",
-    "build": "svelte-kit sync && vite build && node ../../scripts/write-static-headers.mjs",
+    "build": "svelte-kit sync && vite build && node ../../scripts/write-third-party-licenses.mjs && node ../../scripts/write-static-headers.mjs",
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "preview": "vite preview",
     "test": "svelte-kit sync && vitest run"

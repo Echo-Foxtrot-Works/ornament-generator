@@ -2,13 +2,15 @@ import { offsetPolygons } from "../geometry/clip.ts";
 import { polygonArea, polygonBounds, type Bounds } from "../geometry/shapes.ts";
 import type { OrnamentPlan, PlanPiece } from "../ornament/stack.ts";
 import type { Point2D } from "../types.ts";
-import { CUT_LINE, ENGRAVE_FILL, ENGRAVE_LINE, escapeXml, formatNumber, pathData, safeName, uniqueNames } from "./svg-primitives.ts";
+import { creditElement, CUT_LINE, ENGRAVE_FILL, ENGRAVE_LINE, escapeXml, formatNumber, pathData, safeName, uniqueNames } from "./svg-primitives.ts";
 
 export interface OrnamentSvgOptions {
   /** Width of the laser's cut. Outer edges move out by half of it and holes in, so pieces come out at size. */
   kerfMm: number;
   /** Space between pieces on the sheet and around its edge. */
   gapMm?: number;
+  /** A credit the data's licence requires, written into the file as its description. */
+  credit?: string;
 }
 
 const STROKE_MM = 0.1;
@@ -75,5 +77,5 @@ export function ornamentSvg(plan: OrnamentPlan, options: OrnamentSvgOptions): st
     return group;
   });
   const width = formatNumber(cursor);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${formatNumber(height)}mm" viewBox="0 0 ${width} ${formatNumber(height)}">${groups.join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${formatNumber(height)}mm" viewBox="0 0 ${width} ${formatNumber(height)}">${creditElement(options.credit)}${groups.join("")}</svg>`;
 }

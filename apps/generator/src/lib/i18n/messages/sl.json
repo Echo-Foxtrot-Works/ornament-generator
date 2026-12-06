@@ -1,5 +1,6 @@
 {
   "app.title": "Generator okraskov",
+  "credits.licences": "Odprtokodne licence",
   "view.label": "Pogled",
   "view.2d": "2D-načrt",
   "view.3d": "3D-predogled",
