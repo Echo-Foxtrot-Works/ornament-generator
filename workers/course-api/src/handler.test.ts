@@ -134,6 +134,16 @@ describe("search", () => {
       expect(calls).toHaveLength(1);
     });
 
+    it("still looks when the course found has only some of the words asked for", async () => {
+      // What the live service answers: the older course to the south, which is not the one named.
+      const south = place({ osm_id: 225, name: "The Club at Flying Horse", display_name: "The Club at Flying Horse, Colorado Springs, Colorado" });
+      const { deps } = world(({ url }) => {
+        if (url.startsWith("https://nominatim.test")) return Response.json(url.includes("golf_course") ? [south] : [estate]);
+        return Response.json(holes);
+      });
+      expect(((await body(await handle(get("/v1/courses/search?q=Flying%20Horse%20North"), env, deps))).results as { id: string }[]).map((result) => result.id)).toEqual(["hole/511", "way/225"]);
+    });
+
     it("offers nothing for a place with no holes in it", async () => {
       const { deps } = world(answer(() => Response.json({ elements: [] })));
       expect(await body(await handle(get("/v1/courses/search?q=Flying%20Horse%20North"), env, deps))).toEqual({ results: [{ id: "way/77", name: "Drumm Farm Golf Club", detail: "Independence, Missouri" }] });
