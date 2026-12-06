@@ -1,5 +1,6 @@
 {
   "app.title": "オーナメントジェネレーター",
+  "credits.licences": "オープンソースライセンス",
   "view.label": "表示",
   "view.2d": "2D デザイン",
   "view.3d": "3D プレビュー",

@@ -1,7 +1,7 @@
 import type { ItemRef } from "../module/contract.ts";
 import type { OrnamentPlan, PlanPiece } from "../ornament/stack.ts";
 import { cutBounds, pieceGroup } from "./ornament-svg.ts";
-import { ENGRAVE_LINE, formatNumber, safeName, uniqueNames } from "./svg-primitives.ts";
+import { creditElement, ENGRAVE_LINE, formatNumber, safeName, uniqueNames } from "./svg-primitives.ts";
 
 /** One ornament of a set, planned. */
 export interface SetEntry {
@@ -18,6 +18,8 @@ export interface SheetOptions {
   marginMm?: number;
   /** Space between pieces. */
   gapMm?: number;
+  /** A credit the data's licence requires, written into every sheet as its description. */
+  credit?: string;
 }
 
 export interface Sheet {
@@ -70,7 +72,7 @@ interface Cluster {
 }
 
 /** `owner` is the ornament's name in ids: its item id made safe, and unique within the set. */
-function cluster(owner: string, number: number, pieces: PlanPiece[], options: Required<SheetOptions>): Cluster {
+function cluster(owner: string, number: number, pieces: PlanPiece[], options: Required<Omit<SheetOptions, "credit">>): Cluster {
   // Loose pieces of different ornaments look alike once cut, so each cluster of them carries its ornament's number.
   const labelled = pieces.some((piece) => piece.kind === "loose");
   const labelWidth = labelled ? scoredNumber(number, 0, 0, LABEL_HEIGHT_MM).width + options.gapMm : 0;
@@ -164,7 +166,7 @@ export function materialSheets(entries: readonly SetEntry[], sheetOptions: Sheet
       heightMm: sheet.height,
       oversized: sheet.oversized,
       pieceCount: sheet.pieceCount,
-      svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${formatNumber(sheet.width)}mm" height="${formatNumber(sheet.height)}mm" viewBox="0 0 ${formatNumber(sheet.width)} ${formatNumber(sheet.height)}">${sheet.content.join("")}</svg>`,
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${formatNumber(sheet.width)}mm" height="${formatNumber(sheet.height)}mm" viewBox="0 0 ${formatNumber(sheet.width)} ${formatNumber(sheet.height)}">${creditElement(sheetOptions.credit)}${sheet.content.join("")}</svg>`,
     }));
   });
 }

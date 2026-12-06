@@ -3,8 +3,8 @@
   // One Worker serves the whole site: the studio as static files, and the
   // course API on /v1. Same origin, so the studio needs no API address.
   "name": "ornament-generator",
-  // The "LRA" account, which holds the echofoxtrot.works zone.
-  "account_id": "1ed4c9678fe4c1bb649b96659a060d9c",
+  // The account is not named here: wrangler reads CLOUDFLARE_ACCOUNT_ID from
+  // the environment or from an untracked .env beside this file (see .env.example).
   "main": "src/index.ts",
   "compatibility_date": "2026-08-22",
   "workers_dev": false,
@@ -35,7 +35,7 @@
   "kv_namespaces": [{ "binding": "COURSES", "id": "2c14fc271bb74040a0c37330204fdc50" }],
   // Per Cloudflare location, keyed by client address. The edge cache is what
   // keeps load off the map services; this stops one client hammering uncached
-  // paths. TopoStack's limiters in this account use ids 1001 to 1022.
+  // paths. The namespace id is ours to pick; it must be unique within the account.
   "ratelimits": [
     { "name": "REQUEST_LIMITER", "namespace_id": "2001", "simple": { "limit": 60, "period": 60 } }
   ]

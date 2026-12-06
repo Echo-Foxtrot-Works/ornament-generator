@@ -127,6 +127,15 @@ describe("exportPackage", () => {
     expect(JSON.parse(files[2]!.text)).toMatchObject({ version: 1, moduleId: "golf" });
   });
 
+  it("writes the data credit into every drawing, since a file is often passed on alone", () => {
+    const credited = exportPackage(entries.slice(0, 2), { ...stock, title: "Pine", attribution: "Map data © OpenStreetMap contributors <ODbL>" });
+    const drawings = credited.filter((file) => file.path.endsWith(".svg"));
+    expect(drawings.length).toBeGreaterThan(3);
+    for (const file of drawings) expect(file.text, file.path).toContain("<desc>Map data © OpenStreetMap contributors &lt;ODbL&gt;</desc>");
+    // No credit, no description.
+    expect(exportPackage(entries.slice(0, 1), { ...stock, title: "Pine" }).some((file) => file.text.includes("<desc>"))).toBe(false);
+  });
+
   it("leaves out what it was not given, and flags stock that is too small", () => {
     const files = exportPackage(entries.slice(0, 1), { ...stock, sheetWidthMm: 40, sheetHeightMm: 40, title: "One" });
     expect(files.map((file) => file.path)).not.toContain("ATTRIBUTION.txt");

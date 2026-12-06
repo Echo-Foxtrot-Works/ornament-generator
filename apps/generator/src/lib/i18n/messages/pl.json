@@ -1,5 +1,6 @@
 {
   "app.title": "Generator ozdób choinkowych",
+  "credits.licences": "Licencje open source",
   "view.label": "Widok",
   "view.2d": "Projekt 2D",
   "view.3d": "Podgląd 3D",

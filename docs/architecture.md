@@ -23,7 +23,7 @@ frame config ──▶ core: FrameContext ──▶ module.compose(data, item) �
 
 `resolve` is the only asynchronous step. `items` and `compose` are pure, so changing a setting that needs no new data re-composes immediately, and a full set (18 holes) is `items(data).map(compose)`. A module lists the parameters its data depends on in `resolveKeys`; the studio resolves again only when one of those changes.
 
-A module reaches the network only through the `DataIO` it is handed. A `lookup` parameter (a value picked from search results, such as a real course) is the one place a schema carries a function: its `search` also goes through `DataIO`. If the data's licence needs a credit, the module returns it from `attribution`, and the studio shows it and ships it with every export.
+A module reaches the network only through the `DataIO` it is handed. A `lookup` parameter (a value picked from search results, such as a real course) is the one place a schema carries a function: its `search` also goes through `DataIO`. If the data's licence needs a credit, the module returns it from `attribution`, and the studio shows it and ships it with every export: as `ATTRIBUTION.txt` in a set, and as a `<desc>` inside every SVG, since a drawing is often passed on alone.
 
 ## The three layers
 
@@ -62,7 +62,7 @@ Kerf is not part of the plan. `ornamentSvg` applies it at export: outer edges mo
 | Green and tee | accent | Raised, each on a margin of grass |
 | Trees | back, engraved | Fill the rough that shows through the window, clear of everything glued above |
 
-A test builds every hole of several seeded courses on every frame shape and requires one frame plate, a supported green and no dropped parts. Any new data source must keep that test passing.
+A test builds every hole of several seeded courses on every frame shape and requires one frame plate, a supported green and no warning that a part came loose or was left out. (Specks of frame under 9 mm² are dropped silently; the test does not see those.) Any new data source must keep that test passing.
 
 ### Real courses
 
@@ -99,7 +99,7 @@ The data arrives through the course API (`workers/course-api`, see its README): 
 | `packages/module-golf/src/compose/` | `fitHole` and `composeHole` (see above) |
 | `workers/course-api/` | Cloudflare Worker: course search and layout, cached |
 | `apps/generator/src/lib/modules.ts` | The registry of modules this build ships |
-| `apps/generator/src/lib/studio/` | The studio: `studio.svelte.ts` holds the state, `Studio.svelte` the layout, `SettingsPanel.svelte` the controls built from the module's schema, `OrnamentPreview.svelte` the assembled view |
+| `apps/generator/src/lib/studio/` | The studio: `studio.svelte.ts` holds the state, `Studio.svelte` the layout, `ParamCards.svelte` the controls built from the module's schema, `OrnamentPreview.svelte` the assembled view |
 | `apps/generator/src/lib/atomm/` | Atomm platform adapter |
 
 Packages are source-only: their `exports` point at `src/index.ts`, relative imports carry the `.ts` extension, and nothing is built before the app bundles them.
@@ -109,7 +109,7 @@ Packages are source-only: their `exports` point at `src/index.ts`, relative impo
 1. Create `packages/module-<name>/` exporting an `OrnamentModule`.
 2. Add it to the array in `apps/generator/src/lib/modules.ts`.
 
-Nothing in core or the studio changes: the settings panel is built from the module's parameter schema.
+Nothing in core changes, and the settings panel is built from the module's parameter schema. The studio is not there yet, though: `studio.svelte.ts` always opens the first registered module and has no module picker, the preview palettes in `palette.ts` are keyed by golf's material names, and the Tips dialog is written about golf holes. A second module needs those three made module-aware first.
 
 ## The studio
 
@@ -163,12 +163,14 @@ In place: the workspace, the module contract and registry, project config, four 
 
 `exportPackage` returns the files as text (README, attribution, project, a file per ornament, the sheets); the app zips them.
 
+The build writes `licenses.txt` beside the site (`scripts/write-third-party-licenses.mjs`): the licence text of every package bundled into the studio and of the Lora typeface. The studio links to it under the data credit.
+
 Known gaps in what is built:
 
 - Captions come in one typeface, and it covers Latin scripts only. A character it lacks is left out and reported; a course named in Chinese, Japanese, Korean, Thai, Cyrillic or Greek gets no caption.
 - Text sits at a fixed height per role; only its size is fitted to the piece.
 - The glyph data adds about 60 KB (gzipped) to the studio's first load. It could be cut to the characters Latin course names use, or loaded after first paint.
-- The built site does not yet ship third-party licence texts (Lora's OFL, three.js, Clipper). The OFL asks for its text to travel with the font data.
+- The data credit inside an SVG is a `<desc>` element. Whether Atomm's canvas keeps or drops it on import has not been checked.
 - Nothing checks that an inlay pocket leaves the frame plate strong enough, only that it stays in one piece.
 - Planning runs on the main thread (about 15 ms a hole). The studio spreads the set strip over ticks; a Web Worker is the real fix.
 - The project is saved into the export package but cannot be loaded back yet.

@@ -1,5 +1,6 @@
 {
   "app.title": "挂饰生成器",
+  "credits.licences": "开源许可",
   "view.label": "视图",
   "view.2d": "2D 设计",
   "view.3d": "3D 预览",
