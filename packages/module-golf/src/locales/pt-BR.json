@@ -14,6 +14,7 @@
   "Hole {number}": "Buraco {number}",
   "OpenStreetMap has no hole-by-hole layout for this course yet. Try another course, or use an invented one.": "O OpenStreetMap ainda não tem o traçado buraco a buraco deste campo. Tente outro campo ou use um inventado.",
   "That is not a course this studio can load.": "Este estúdio não consegue carregar esse campo.",
+  "This club has {count} holes mapped; the first {shown} are shown.": "Este clube tem {count} buracos mapeados; os primeiros {shown} são exibidos.",
   "Course layout © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).": "Traçado do campo © colaboradores do OpenStreetMap, disponível sob a Open Database License (openstreetmap.org/copyright).",
   "Caption band": "Faixa da legenda",
   "Fairway": "Fairway",

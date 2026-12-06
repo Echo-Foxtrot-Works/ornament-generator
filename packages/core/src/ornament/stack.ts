@@ -1,4 +1,4 @@
-import { clipLines, clipPolygons, offsetPolygons, unionPolygons } from "../geometry/clip.ts";
+import { clipLines, clipPolygons, evenOddPolygons, offsetPolygons, unionPolygons } from "../geometry/clip.ts";
 import { polygonArea } from "../geometry/shapes.ts";
 import type { DesignRegion, DesignText, LayerRole, OrnamentDesign } from "../module/contract.ts";
 import type { FrameConfigV1 } from "../project/config.ts";
@@ -24,7 +24,14 @@ export interface PlacedText {
   y: number;
   /** The font's em, after fitting. */
   sizeMm: number;
+  /** The width of the whole line at that size, whether or not all of it found material. */
   widthMm: number;
+  /**
+   * The share of the letters' area that found no material and was not
+   * engraved, 0 to 1. Above a few percent the plan also carries a
+   * `text-clipped` warning. A line that lost everything is not listed at all.
+   */
+  clipped: number;
 }
 
 /** One physical piece to cut, in ornament space (where it sits when assembled). */
@@ -45,7 +52,7 @@ export interface PlanPiece {
 }
 
 export interface PlanWarning {
-  code: "empty-region" | "detached" | "unsupported" | "missing-glyphs";
+  code: "empty-region" | "detached" | "unsupported" | "missing-glyphs" | "text-clipped";
   regionId?: string;
   /** In English. */
   message: string;
@@ -60,9 +67,36 @@ export interface OrnamentPlan {
   warnings: PlanWarning[];
 }
 
-/** Removes anything narrower than the minimum feature: shrink until it vanishes, then grow back. */
+/**
+ * A hole is tested a little under the minimum feature. An inlay that only just
+ * survived the same test as material must keep its pocket, and the two are
+ * measured on outlines whose round joins are chords, up to 0.02 mm inside the arc.
+ */
+const HOLE_SLACK_MM = 0.05;
+
+/**
+ * Removes anything narrower than the minimum feature.
+ *
+ * Material: shrink until it vanishes, then grow back (an opening).
+ *
+ * Holes: one that vanishes under the same shrinking is filled in. That covers
+ * a pinhole and a closed hairline slit. Left alone, a 0.2 mm hole survives to
+ * the export, where kerf compensation shrinks it to a cut path a few
+ * hundredths of a millimetre across: a burn mark, not a hole. Holes go first,
+ * because the opening would turn one near an edge into a notch in that edge.
+ *
+ * Holes are judged one at a time rather than by growing the material until
+ * narrow gaps close and shrinking it back (a closing). A closing also fills
+ * every sharp inside corner, among them the notch where the hanger loop meets
+ * the body, and so changes shapes that have nothing wrong with them. The cost
+ * is that a narrow slit open to the edge, or a narrow neck of a hole that is
+ * wide elsewhere, stays as drawn.
+ */
 function withoutSlivers(polygons: Polygon[]): Polygon[] {
-  return offsetPolygons(offsetPolygons(polygons, -MIN_FEATURE_MM / 2, "round"), MIN_FEATURE_MM / 2, "round");
+  const half = MIN_FEATURE_MM / 2;
+  const wide = (hole: Point2D[]) => offsetPolygons([{ outer: hole, holes: [] }], -(half - HOLE_SLACK_MM), "round").length > 0;
+  const solid = polygons.map((polygon) => (polygon.holes.every(wide) ? polygon : { outer: polygon.outer, holes: polygon.holes.filter(wide) }));
+  return offsetPolygons(offsetPolygons(solid, -half, "round"), half, "round");
 }
 
 const outlines = (polygons: readonly Polygon[]): Point2D[][] => polygons.flatMap((polygon) => [polygon.outer, ...polygon.holes]).map((ring) => [...ring, ring[0]!]);
@@ -76,6 +110,11 @@ const TEXT_LAYOUT: Record<DesignText["role"], { y: number; size: number }> = {
 
 /** How much of the material's width at a caption's height the caption may fill. */
 const TEXT_FILL = 0.9;
+/** The share of its letters' area a caption may lose to the edge of the material before it is shrunk, and failing that reported. */
+const TEXT_LOSS = 0.03;
+/** A caption that loses more is tried smaller, by this factor at a time, this many times: down to about 0.43 of its size. */
+const TEXT_SHRINK = 0.9;
+const TEXT_SHRINK_STEPS = 8;
 
 /**
  * The width of material around x = 0 at height `y`: what a centred line may
@@ -161,23 +200,53 @@ export function planOrnament(design: OrnamentDesign, config: FrameConfigV1): Orn
   for (const engraving of design.engravings) {
     for (const piece of pieces.filter((candidate) => candidate.layer === engraving.layer)) {
       if (engraving.kind === "line") piece.scores.push(...clipLines(engraving.paths, piece.polygons));
-      else piece.fills.push(...clipPolygons(engraving.paths.map((outer) => ({ outer, holes: [] })), piece.polygons, "intersection"));
+      // The paths of one engraving make one shape, by the even-odd rule: a path inside another is a hole, however they wind.
+      else piece.fills.push(...clipPolygons(evenOddPolygons(engraving.paths), piece.polygons, "intersection"));
     }
   }
 
+  // Where a caption can be engraved and seen. On the frame plate that is the plate. On the back plate it is
+  // only what shows through the window: the frame plate is glued over the rest, ring and all.
+  const ground = { back: clipPolygons(back.polygons, frame.window, "intersection"), frame: front.polygons };
+
   for (const text of design.texts) {
-    const target = text.layer === "back" ? back : text.layer === "frame" ? front : undefined;
-    if (!target || !text.text.trim()) continue;
+    if (!text.text.trim()) continue;
+    const target = text.layer === "back" ? back : front;
+    const material = ground[text.layer];
     const layout = TEXT_LAYOUT[text.role];
     const y = layout.y * frame.artwork.heightMm;
     const wanted = layout.size * frame.artwork.heightMm;
-    // Shrink a long line until it fits the material at mid-letter height. Widths are exact: the letters are measured, not guessed.
-    const room = widthAt(y - wanted / 3, target.polygons);
+    /** The line at one size: the letters that find material, and the share of their area that does not. */
+    const set = (sizeMm: number) => {
+      const letters = outlineText(text.text, sizeMm, 0, y);
+      // Clipped to the material, so a letter can never be engraved off its edge, into a pocket or under the frame.
+      const kept = clipPolygons(letters, material, "intersection");
+      const whole = polygonArea(letters);
+      // No area at all means the typeface drew nothing, which is reported as missing glyphs, not as clipping.
+      // To a hundredth of a percent: the two areas are sums of thousands of terms and never quite equal.
+      return { sizeMm, kept, clipped: whole > 0 ? Math.min(1, Math.max(0, Math.round((1 - polygonArea(kept) / whole) * 1e4) / 1e4)) : 0 };
+    };
+
+    // First by measure: shrink a long line to the width of material at mid-letter height. Widths are exact, the letters are measured.
+    const room = widthAt(y - wanted / 3, material);
     const natural = textWidth(text.text, wanted);
-    const sizeMm = room !== undefined && natural > room * TEXT_FILL ? (wanted * room * TEXT_FILL) / natural : wanted;
-    // Clipped to the piece, so a letter can never be engraved off its edge or into a pocket.
-    target.fills.push(...clipPolygons(outlineText(text.text, sizeMm, 0, y), target.polygons, "intersection"));
-    target.texts.push({ id: text.id, role: text.role, text: text.text, x: 0, y, sizeMm, widthMm: textWidth(text.text, sizeMm) });
+    let line = set(room !== undefined && natural > room * TEXT_FILL ? (wanted * room * TEXT_FILL) / natural : wanted);
+    // Then by result. One width at one height says nothing about a curved edge above or below it, a pocket
+    // in the way, or a place with no material in the middle at all (`room` is undefined there). So look at
+    // what clipping really took, and while that is too much try the line smaller, keeping the best seen.
+    for (let step = 1; step <= TEXT_SHRINK_STEPS && line.clipped > TEXT_LOSS; step += 1) {
+      const smaller = set(line.sizeMm * TEXT_SHRINK);
+      if (smaller.clipped >= line.clipped) break;
+      line = smaller;
+    }
+
+    target.fills.push(...line.kept);
+    // The record says what is on the piece: nothing, if every letter fell off.
+    if (line.clipped < 1) target.texts.push({ id: text.id, role: text.role, text: text.text, x: 0, y, sizeMm: line.sizeMm, widthMm: textWidth(text.text, line.sizeMm), clipped: line.clipped });
+    if (line.clipped > TEXT_LOSS) {
+      const where = text.layer === "back" ? "the part of the back plate that shows through the window" : "the frame plate";
+      warnings.push({ code: "text-clipped", message: `"${text.text}" does not fit on ${where} where it is placed, so ${line.clipped < 1 ? "part of it" : "it"} was left out.`, values: { text: text.text } });
+    }
     const missing = missingCharacters(text.text);
     if (missing.length) warnings.push({ code: "missing-glyphs", message: `The caption typeface has no ${missing.map((character) => `"${character}"`).join(", ")}, so ${missing.length > 1 ? "they were" : "it was"} left out of "${text.text}".`, values: { characters: missing.join(" "), text: text.text } });
   }

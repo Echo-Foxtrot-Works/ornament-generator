@@ -1,4 +1,4 @@
-import type { OrnamentModule, ParamValues } from "./contract.ts";
+import type { OrnamentModule } from "./contract.ts";
 
 /**
  * The languages Atomm runs a generator in, in the order `atomm.app.getLocale()`
@@ -11,7 +11,8 @@ export type MessageValues = Readonly<Record<string, string | number>>;
 
 /** Fills `{name}` placeholders. A placeholder with no value is left as written, so a mistake shows instead of vanishing. */
 export function formatMessage(template: string, values: MessageValues = {}): string {
-  return template.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole));
+  // Own properties only: "{constructor}" must not be filled with something inherited from Object.prototype.
+  return template.replace(/\{(\w+)\}/g, (whole, name: string) => (Object.hasOwn(values, name) ? String(values[name]) : whole));
 }
 
 /**
@@ -19,6 +20,10 @@ export function formatMessage(template: string, values: MessageValues = {}): str
  * and carry translations keyed by that English text, so the English reads
  * naturally in the code and a missing translation falls back to it.
  */
-export function translateModule<P extends ParamValues, D>(module: Pick<OrnamentModule<P, D>, "translations">, locale: string, source: string, values?: MessageValues): string {
-  return formatMessage(module.translations?.[locale]?.[source] ?? source, values);
+export function translateModule(module: Pick<OrnamentModule, "translations">, locale: string, source: string, values?: MessageValues): string {
+  // The tables are plain objects keyed by text a module wrote, and a text can be "constructor" or
+  // "toString": only an own property is a translation, never something inherited from Object.prototype.
+  const table = module.translations && Object.hasOwn(module.translations, locale) ? module.translations[locale] : undefined;
+  const translated = table && Object.hasOwn(table, source) ? table[source] : undefined;
+  return formatMessage(typeof translated === "string" ? translated : source, values);
 }

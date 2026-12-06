@@ -42,8 +42,14 @@ function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
+/**
+ * A measurement within its limits. A number written as text ("90", as a
+ * hand-edited file or a query string carries it) is read as that number;
+ * anything else falls back to the default.
+ */
 function limited(raw: unknown, limit: { min: number; max: number; default: number }): number {
-  return typeof raw === "number" && Number.isFinite(raw) ? Math.min(limit.max, Math.max(limit.min, raw)) : limit.default;
+  const value = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(limit.max, Math.max(limit.min, value)) : limit.default;
 }
 
 function parseFrame(raw: unknown): FrameConfigV1 {

@@ -20,7 +20,7 @@
     // Exact origins allowed to call the API from another site's page, comma-separated.
     // The studio itself is same-origin and needs no entry; the Atomm package does.
     "ALLOWED_ORIGINS": "http://localhost:5283,http://127.0.0.1:5283,https://www.atomm.com",
-    // Any https origin whose host ends with one of these is allowed too.
+    // Any https origin on the default port whose host ends with one of these is allowed too.
     "ALLOWED_ORIGIN_SUFFIXES": ".atomm.com",
     "NOMINATIM_ORIGIN": "https://nominatim.openstreetmap.org",
     // All asked at once; the first usable answer wins.

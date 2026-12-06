@@ -14,6 +14,7 @@
   "Hole {number}": "Hoyo {number}",
   "OpenStreetMap has no hole-by-hole layout for this course yet. Try another course, or use an invented one.": "OpenStreetMap aún no tiene el trazado hoyo a hoyo de este campo. Probar con otro campo o usar uno inventado.",
   "That is not a course this studio can load.": "Este estudio no puede cargar ese campo.",
+  "This club has {count} holes mapped; the first {shown} are shown.": "Este club tiene {count} hoyos cartografiados; se muestran los primeros {shown}.",
   "Course layout © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).": "Trazado del campo © colaboradores de OpenStreetMap, disponible bajo la Open Database License (openstreetmap.org/copyright).",
   "Caption band": "Banda del rótulo",
   "Fairway": "Calle",

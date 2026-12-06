@@ -8,6 +8,7 @@
     "build": "wrangler deploy --dry-run --outdir dist",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "predeploy": "node ../../scripts/write-static-headers.mjs --check",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {

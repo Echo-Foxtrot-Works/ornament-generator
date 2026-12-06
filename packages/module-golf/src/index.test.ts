@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildFrame, clipPolygons, createModuleRegistry, DEFAULT_FRAME, defaultParams, frameContext, FRAME_SHAPES, ornamentSvg, planOrnament, polygonArea, polygonBounds, type DataIO } from "@ornaments/core";
-import { fitHole, golfModule, MINIMUM_RADIUS_MM, OSM_ATTRIBUTION, proceduralCourse } from "./index.ts";
+import { buildFrame, circle, clipPolygons, createModuleRegistry, DEFAULT_FRAME, defaultParams, frameContext, FRAME_SHAPES, MIN_FEATURE_MM, offsetPolygons, ornamentSvg, planOrnament, pointInPolygons, polygonArea, rectangle, ringCentroid, solid, unionPolygons, type DataIO, type Polygon } from "@ornaments/core";
+import { placeHole } from "./compose/hole.ts";
+import { fitHole, golfModule, MINIMUM_RADIUS_MM, OSM_ATTRIBUTION, proceduralCourse, proceduralHole, type HoleModel } from "./index.ts";
+import { createRng } from "./rng.ts";
 
 const io: DataIO = { fetchJson: () => Promise.reject(new Error("Procedural courses make no requests.")) };
 const defaults = defaultParams(golfModule.params);
@@ -24,6 +26,21 @@ describe("procedural course", () => {
       expect(hole.fairways).toHaveLength(hole.par === 3 ? 0 : 1);
       expect(hole.bunkers.length).toBeGreaterThanOrEqual(1);
     }
+  });
+
+  it("keeps a par 3's pond beside the line of play, never across it", () => {
+    let ponds = 0;
+    for (let seed = 1; seed <= 800; seed += 1) {
+      const hole = proceduralHole(1, 3, createRng(seed));
+      for (const pond of hole.water) {
+        ponds += 1;
+        const nearest = Math.min(...hole.centreline.flatMap((point) => pond.outer.map((corner) => Math.hypot(corner.x - point.x, corner.y - point.y))));
+        expect(hole.centreline.some((point) => pointInPolygons(point, [pond])), `seed ${seed}`).toBe(false);
+        expect(nearest, `seed ${seed}`).toBeGreaterThan(3);
+      }
+    }
+    // About two par 3s in five have a pond; without that the loop above proves nothing.
+    expect(ponds).toBeGreaterThan(200);
   });
 });
 
@@ -57,6 +74,60 @@ describe("fitHole", () => {
     expect(Math.sqrt(polygonArea([green!]) / Math.PI)).toBeGreaterThanOrEqual(MINIMUM_RADIUS_MM.green - 0.01);
   });
 
+  // Course space, metres, north up.
+  const square = (x: number, y: number, half: number): Polygon => solid(rectangle(x - half, y - half, x + half, y + half));
+  const model = (centreline: { x: number; y: number }[], parts: Partial<HoleModel>): HoleModel => ({ number: 1, par: 3, centreline, tees: [], fairways: [], greens: [], bunkers: [], water: [], ...parts });
+  const centre = (polygon: Polygon) => ringCentroid(polygon.outer);
+  const radius = (polygon: Polygon) => Math.sqrt(polygonArea([polygon]) / Math.PI);
+
+  it("takes the scale from the hole, not from a lake beside it", () => {
+    // A 97 m par 3 along a reservoir 600 m long.
+    const hole = model([{ x: 0, y: 0 }, { x: 0, y: 97 }], { tees: [square(0, -3, 4)], greens: [square(0, 97, 8)], water: [solid(rectangle(20, -250, 140, 350))] });
+    const fitted = fitHole(hole, box);
+    const tee = centre(fitted.tees[0]!);
+    const green = centre(fitted.greens[0]!);
+    expect(tee.y - green.y).toBeGreaterThan(20);
+    expect(pointInPolygons(tee, fitted.greens)).toBe(false);
+    // With no hazard at all the hole fills the box.
+    const bare = fitHole({ ...hole, water: [] }, box);
+    expect(centre(bare.tees[0]!).y - centre(bare.greens[0]!).y).toBeGreaterThan(40);
+  });
+
+  it("still counts a greenside bunker towards the extent, so it stays in view", () => {
+    const hole = model([{ x: 0, y: 0 }, { x: 0, y: 150 }], { tees: [square(0, -3, 4)], greens: [square(0, 150, 8)], bunkers: [square(0, 172, 6)] });
+    const [bunker] = fitHole(hole, box).bunkers;
+    // Enlarging it to a size that can be cut may carry its edge a little past the box, no more.
+    expect(Math.min(...bunker!.outer.map((point) => point.y))).toBeGreaterThan(box.minY - 1);
+  });
+
+  it("draws a hole whose line has no length at a fixed size, north up", () => {
+    // Two points that are the same but for rounding: no bearing to turn by, no length to scale by.
+    for (const pin of [{ x: 5, y: 5 }, { x: 5 + 1e-9, y: 5 }, { x: 5, y: 5 - 1e-9 }]) {
+      const fitted = fitHole(model([{ x: 5, y: 5 }, pin], { tees: [square(5, -15, 3)], greens: [solid(circle({ x: 5, y: 5 }, 10, 32))] }), box);
+      const tee = centre(fitted.tees[0]!);
+      const green = centre(fitted.greens[0]!);
+      expect(tee.x).toBeCloseTo(green.x, 3);
+      expect(tee.y).toBeGreaterThan(green.y + 10);
+    }
+    // A green alone is drawn at the scale of a short pitch, not blown up to fill the box.
+    const alone = fitHole(model([{ x: 5, y: 5 }, { x: 5, y: 5 }], { greens: [solid(circle({ x: 5, y: 5 }, 10, 32))] }), box);
+    expect(radius(alone.greens[0]!)).toBeGreaterThan(MINIMUM_RADIUS_MM.green);
+    expect(radius(alone.greens[0]!)).toBeLessThan(10);
+    // And nothing at all but the line stays finite.
+    const line = fitHole(model([{ x: 5, y: 5 }, { x: 5, y: 5 }], { bunkers: [square(6, 5, 0.5)] }), box);
+    expect([...line.centreline, ...line.bunkers[0]!.outer].every((point) => Math.abs(point.x) < 100 && Math.abs(point.y) < 100)).toBe(true);
+  });
+
+  it("pushes hazards clear of the green the hole is played to, wherever it comes in the list", () => {
+    // A second green 40 m beyond, listed first; the bunker sits right on the real one.
+    const hole = model([{ x: 0, y: 0 }, { x: 0, y: 400 }], { par: 4, greens: [square(0, 440, 7), square(0, 400, 8)], bunkers: [square(0, 400, 3)] });
+    const fitted = fitHole(hole, box);
+    const played = fitted.greens[1]!;
+    const [bunker] = fitted.bunkers;
+    const apart = Math.hypot(centre(bunker!).x - centre(played).x, centre(bunker!).y - centre(played).y);
+    expect(apart).toBeGreaterThanOrEqual(radius(played) * 0.9 + radius(bunker!) - 0.01);
+  });
+
   it("returns nothing for a hole with no geometry", () => {
     expect(fitHole({ number: 1, par: 4, centreline: [], tees: [], fairways: [], greens: [], bunkers: [], water: [] }, box).greens).toEqual([]);
   });
@@ -88,28 +159,47 @@ describe("golf module", () => {
   });
 
   // The promise the composition makes to core, checked across many drawn holes:
-  // whatever the hole looks like, the frame plate comes out as one piece and
-  // the green has something under it.
+  // whatever the hole looks like, the frame plate comes out as one piece, the
+  // tee and the green are there whole, and no hazard goes missing unseen.
   it.each(FRAME_SHAPES)("builds every hole of several courses on a %s without losing a part", (shape) => {
     const config = { ...DEFAULT_FRAME, shape };
     const frame = buildFrame(config);
+    const context = frameContext(frame);
+    // What the cut keeps of a shape: the planner's own rule.
+    const cuttable = (polygons: Polygon[]) => offsetPolygons(offsetPolygons(polygons, -MIN_FEATURE_MM / 2), MIN_FEATURE_MM / 2);
     for (const seed of [1, 7, 42, 1225, 9999]) {
       const course = proceduralCourse("Test", 18, seed);
       for (const hole of course.holes) {
         const where = `seed ${seed} hole ${hole.number}`;
-        const plan = planOrnament(golfModule.compose(course, { id: `hole-${hole.number}`, label: "" }, defaults, frameContext(frame)), config);
-        expect(plan.warnings.filter((warning) => warning.code !== "empty-region"), where).toEqual([]);
+        const design = golfModule.compose(course, { id: `hole-${hole.number}`, label: "" }, defaults, context);
+        const plan = planOrnament(design, config);
+        const pieces = (id: string) => plan.pieces.filter((piece) => piece.id === id || piece.id.startsWith(`${id}-`));
+
+        // The planner may say it left a hazard out, and nothing else. Whether it was right to is checked below.
+        expect(plan.warnings.filter((warning) => !(warning.code === "empty-region" && (warning.regionId === "water" || warning.regionId === "bunker"))), where).toEqual([]);
         const plate = plan.pieces.find((piece) => piece.id === "frame")!;
         expect(plate.polygons, where).toHaveLength(1);
         expect(plate.texts, where).toHaveLength(2);
-        const green = plan.pieces.find((piece) => piece.id === "green");
-        expect(green, where).toBeDefined();
-        expect(polygonArea(clipPolygons(green!.polygons, frame.body, "intersection")), where).toBeCloseTo(polygonArea(green!.polygons), 3);
-        // Nothing loose pokes outside the body.
-        const body = polygonBounds(frame.body);
-        for (const piece of plan.pieces.filter((candidate) => candidate.kind === "loose")) {
-          const extent = polygonBounds(piece.polygons);
-          expect(extent.minX >= body.minX && extent.maxX <= body.maxX && extent.minY >= body.minY && extent.maxY <= body.maxY, `${where} ${piece.id}`).toBe(true);
+
+        // The tee and the green are never left out, and never trimmed by the edge. The planner clips to the
+        // body before anyone can look, so this is asked of the design: what the module drew lies inside already.
+        for (const id of ["tee", "green"]) {
+          const drawn = design.regions.find((region) => region.id === id)?.polygons ?? [];
+          expect(pieces(id), `${where} ${id}`).toHaveLength(1);
+          expect(polygonArea(clipPolygons(drawn, id === "green" ? frame.window : frame.body, "difference")), `${where} ${id}`).toBeLessThan(1e-3);
+        }
+
+        // A hazard may be left out only when nothing of it would show: all of it lies under the frame
+        // plate, which there is the protected spine and the green's surround. Where a piece of it could
+        // be cut and seen, it must be among the pieces.
+        const fitted = placeHole(hole, context);
+        const frameLevel = unionPolygons(...plan.pieces.filter((piece) => piece.layer === "frame").map((piece) => piece.polygons));
+        for (const [id, drawn] of [["water", fitted.water], ["bunker", fitted.bunkers]] as const) {
+          const shown = unionPolygons(...pieces(id).map((piece) => piece.polygons));
+          for (const hazard of drawn) {
+            if (polygonArea(clipPolygons([hazard], shown, "intersection")) > 0) continue;
+            expect(cuttable(clipPolygons([hazard], frameLevel, "difference")), `${where}: a ${id} was left out`).toEqual([]);
+          }
         }
       }
     }

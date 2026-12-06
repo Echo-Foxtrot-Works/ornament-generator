@@ -1,7 +1,7 @@
-import { circle, clipPolygons, offsetPolygons, pointInPolygons, polygonArea, rectangle, ringCentroid, solid, strokeLines, unionPolygons, type DesignEngraving, type DesignRegion, type FrameContext, type OrnamentDesign, type Point2D, type Polygon } from "@ornaments/core";
+import { circle, clipPolygons, offsetPolygons, pointInPolygons, polygonArea, polygonBounds, rectangle, ringCentroid, solid, strokeLines, unionPolygons, type DesignEngraving, type DesignRegion, type FrameContext, type OrnamentDesign, type Point2D, type Polygon } from "@ornaments/core";
 import type { HoleModel } from "../model.ts";
 import { createRng } from "../rng.ts";
-import { fitHole } from "./fit.ts";
+import { fitHole, type FittedHole } from "./fit.ts";
 
 export interface ComposeOptions {
   /** The top line of the caption, normally the course name. */
@@ -19,6 +19,54 @@ const CRUMB_MM2 = 10;
 /** Grass left showing around the green and the tee, so they read as sitting on the hole. */
 const APRON_MM = 1.2;
 
+/** The smallest the hole is drawn to bring its green into the window, as a fraction of the room it normally fills. */
+const SMALLEST_FIT = 0.5;
+
+const moved = (fitted: FittedHole, dx: number): FittedHole => {
+  const shift = (point: Point2D) => ({ x: point.x + dx, y: point.y });
+  const all = (polygons: Polygon[]) => polygons.map((polygon) => ({ outer: polygon.outer.map(shift), holes: polygon.holes.map((ring) => ring.map(shift)) }));
+  return { centreline: fitted.centreline.map(shift), tees: all(fitted.tees), fairways: all(fitted.fairways), greens: all(fitted.greens), bunkers: all(fitted.bunkers), water: all(fitted.water) };
+};
+
+/**
+ * The hole in ornament space: fitted into the part of the artwork box above
+ * the caption band, then adjusted until every green, with its apron, shows
+ * through the window.
+ *
+ * The artwork box bounds the window but the window does not fill it: a disc's
+ * window is round and a hexagon's comes to a point at the top, where the green
+ * is. A dogleg stands with tee and green well to one side of the box, and on a
+ * hexagon half the green would lie under the ring. So the hole is first slid
+ * sideways as far as it has room, and failing that drawn a little smaller,
+ * standing on the band, which brings the green down to where the window is wider.
+ * The first arrangement that works is the smallest change tried.
+ */
+export function placeHole(hole: HoleModel, frame: FrameContext): FittedHole {
+  const { widthMm: width, heightMm: height } = frame.artwork;
+  const full = { minX: -0.36 * width, maxX: 0.36 * width, minY: -0.44 * height, maxY: (BAND_TOP - 0.07) * height };
+  const room = offsetPolygons(frame.window, -APRON_MM);
+  // Every corner inside is enough: the windows are convex.
+  const greensShow = (fitted: FittedHole) => fitted.greens.every((green) => green.outer.every((point) => pointInPolygons(point, room)));
+
+  let fitted = fitHole(hole, full);
+  if (!room.length) return fitted;
+  for (let step = 0; 1 - step * 0.05 >= SMALLEST_FIT - 1e-9; step += 1) {
+    const scale = 1 - step * 0.05;
+    fitted = fitHole(hole, { minX: full.minX * scale, maxX: full.maxX * scale, minY: full.maxY - (full.maxY - full.minY) * scale, maxY: full.maxY });
+    if (!fitted.greens.length) return fitted;
+    // Sideways there is as much room as keeps the hole itself inside the full box; hazards may run out under the ring.
+    const played = polygonBounds([...fitted.tees, ...fitted.fairways, ...fitted.greens, { outer: fitted.centreline, holes: [] }]);
+    const greens = polygonBounds(fitted.greens);
+    const centring = -(greens.minX + greens.maxX) / 2;
+    const slide = Math.min(Math.max(centring, Math.min(0, full.minX - played.minX)), Math.max(0, full.maxX - played.maxX));
+    for (const part of [0, 0.25, 0.5, 0.75, 1]) {
+      const candidate = part === 0 ? fitted : moved(fitted, slide * part);
+      if (greensShow(candidate)) return candidate;
+    }
+  }
+  return fitted;
+}
+
 /**
  * One hole as a three-layer ornament.
  *
@@ -33,7 +81,7 @@ const APRON_MM = 1.2;
 export function composeHole(hole: HoleModel, options: ComposeOptions, frame: FrameContext): OrnamentDesign {
   const { widthMm: width, heightMm: height } = frame.artwork;
   const bandTop = BAND_TOP * height;
-  const fitted = fitHole(hole, { minX: -0.36 * width, maxX: 0.36 * width, minY: -0.44 * height, maxY: bandTop - 0.07 * height });
+  const fitted = placeHole(hole, frame);
 
   const band = [solid(rectangle(-width, bandTop, width, height))];
   const tee = fitted.centreline[0];

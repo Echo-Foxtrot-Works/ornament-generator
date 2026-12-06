@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFrame, DEFAULT_FRAME, frameContext, planOrnament, polygonArea } from "@ornaments/core";
+import { buildFrame, DEFAULT_FRAME, frameContext, planOrnament, polygonArea, polygonBounds } from "@ornaments/core";
 import { composeHole } from "../compose/hole.ts";
 import { OSM_ATTRIBUTION, parseOsmCourse } from "./osm.ts";
 
@@ -92,6 +92,11 @@ describe("parseOsmCourse", () => {
     expect(() => parseOsmCourse(null, "Bad")).toThrow(/no hole-by-hole layout/);
   });
 
+  it("gives the same course whatever order the elements arrive in", () => {
+    const shuffled = [...response.elements.slice(7), ...response.elements.slice(0, 7)].reverse();
+    expect(parseOsmCourse({ elements: shuffled }, "Fallback")).toEqual(course);
+  });
+
   it("produces holes the composition can build", () => {
     const frame = buildFrame(DEFAULT_FRAME);
     for (const candidate of course.holes) {
@@ -100,5 +105,165 @@ describe("parseOsmCourse", () => {
       expect(plan.pieces.find((piece) => piece.id === "frame")!.polygons).toHaveLength(1);
       expect(plan.pieces.some((piece) => piece.id === "green")).toBe(true);
     }
+  });
+});
+
+// Each of these is a way real courses are mapped that the parser once got wrong.
+describe("parseOsmCourse on awkward mapping", () => {
+  const rect = (west: number, south: number, east: number, north: number) => [at(west, south), at(east, south), at(east, north), at(west, north), at(west, south)];
+  const parse = (...elements: unknown[]) => parseOsmCourse({ elements }, "Test");
+  const only = (...elements: unknown[]) => parse(...elements).holes[0]!;
+
+  it("turns round a hole line drawn from green to tee", () => {
+    const backwards = only(way({ golf: "hole", ref: "1" }, [at(0, 300), at(0, 0)]), way({ golf: "tee" }, box(0, -4, 5)), way({ golf: "green" }, box(0, 302, 12)));
+    expect(backwards.centreline.at(-1)!.y - backwards.centreline[0]!.y).toBeCloseTo(300, 0);
+    expect(backwards.tees).toHaveLength(1);
+    expect(polygonArea(backwards.greens)).toBeCloseTo(24 * 24, 0);
+    // Either clue alone is enough.
+    expect(only(way({ golf: "hole" }, [at(0, 300), at(0, 0)]), way({ golf: "tee" }, box(0, -4, 5))).tees).toHaveLength(1);
+    expect(polygonArea(only(way({ golf: "hole" }, [at(0, 300), at(0, 0)]), way({ golf: "green" }, box(0, 302, 12))).greens)).toBeCloseTo(24 * 24, 0);
+  });
+
+  it("leaves a hole alone when the next hole's tee stands by its green", () => {
+    const course = parse(
+      way({ golf: "hole", ref: "1" }, [at(0, 0), at(0, 300)]),
+      way({ golf: "hole", ref: "2" }, [at(30, 320), at(330, 320)]),
+      way({ golf: "tee" }, box(0, -4, 5)),
+      way({ golf: "green" }, box(0, 302, 12)),
+      way({ golf: "tee" }, box(26, 320, 5)),
+      way({ golf: "green" }, box(332, 320, 12)),
+    );
+    const [first, second] = course.holes;
+    expect(first!.centreline.at(-1)!.y).toBeGreaterThan(first!.centreline[0]!.y);
+    expect(second!.centreline.at(-1)!.x).toBeGreaterThan(second!.centreline[0]!.x);
+    expect(course.holes.map((candidate) => [candidate.tees.length, Math.round(polygonArea(candidate.greens))])).toEqual([[1, 576], [1, 576]]);
+  });
+
+  // Three loops of nine fanning out from one clubhouse, each tagged 1 to 9: hole n+1 tees off beside hole n's green.
+  const loop = (east: number) => Array.from({ length: 9 }, (_, index) => way({ golf: "hole", ref: String(index + 1), par: "4" }, [at(east, index * 400), at(east, index * 400 + 350)]));
+  /** A fixed shuffle: every third element, three times over. */
+  const dealt = <T>(items: T[]) => [0, 1, 2].flatMap((start) => items.filter((_, index) => index % 3 === start)).reverse();
+
+  it("numbers a club's loops 1 to 9, 10 to 18 and 19 to 27, west to east, in any element order", () => {
+    const west = loop(-1000);
+    const middle = loop(0);
+    const east = loop(1000);
+    const listings = [[...west, ...middle, ...east], [...east, ...middle, ...west], dealt([...middle, ...west, ...east])];
+    const courses = listings.map((elements) => parse(...elements));
+    for (const course of courses) {
+      expect(course.holes.map((candidate) => candidate.number)).toEqual(Array.from({ length: 27 }, (_, index) => index + 1));
+      // Each loop is one column of holes, played south to north.
+      expect(course.holes.map((candidate) => Math.round(candidate.centreline[0]!.x / 1000))).toEqual([...Array<number>(9).fill(-1), ...Array<number>(9).fill(0), ...Array<number>(9).fill(1)]);
+      for (const nine of [0, 9, 18]) {
+        const starts = course.holes.slice(nine, nine + 9).map((candidate) => candidate.centreline[0]!.y);
+        expect(starts).toEqual([...starts].sort((a, b) => a - b));
+      }
+      expect(course.notice).toBeUndefined();
+    }
+    expect(courses[1]).toEqual(courses[0]);
+    expect(courses[2]).toEqual(courses[0]);
+  });
+
+  it("follows a loop from green to next tee rather than by which hole lies west", () => {
+    // Two loops whose first holes cross: one starts in the west and plays its second hole in the east, the other the reverse.
+    const hole = (ref: string, from: [number, number], to: [number, number]) => way({ golf: "hole", ref }, [at(...from), at(...to)]);
+    const course = parse(hole("2", [20, 340], [20, 640]), hole("1", [0, 0], [480, 300]), hole("2", [480, 340], [480, 640]), hole("1", [500, 0], [20, 300]));
+    const startsAt = (number: number) => Math.round(course.holes.find((candidate) => candidate.number === number)!.centreline[0]!.x + 250);
+    expect(course.holes.map((candidate) => candidate.number)).toEqual([1, 2, 3, 4]);
+    expect([1, 2, 3, 4].map(startsAt)).toEqual([0, 480, 500, 20]);
+  });
+
+  it("numbers holes with no ref the same way in any element order", () => {
+    const elements = [way({ golf: "hole" }, [at(500, 0), at(500, 300)]), way({ golf: "hole", ref: "1" }, [at(0, 0), at(0, 300)]), way({ golf: "hole" }, [at(-500, 0), at(-500, 300)]), way({ golf: "hole" }, [at(200, 0), at(200, 300)])];
+    const forwards = parse(...elements);
+    expect(parse(...[...elements].reverse())).toEqual(forwards);
+    // The numbered hole keeps 1; the others follow from west to east.
+    expect(forwards.holes.map((candidate) => Math.round(candidate.centreline[0]!.x + 50))).toEqual([0, -500, 200, 500]);
+  });
+
+  it("shows the first 36 holes of a bigger club, and says that it left some out", () => {
+    const holes = Array.from({ length: 45 }, (_, index) => way({ golf: "hole", ref: String(index + 1) }, [at(index * 100, 0), at(index * 100, 300)]));
+    const course = parse(...dealt(holes));
+    expect(course.holes.map((candidate) => candidate.number)).toEqual(Array.from({ length: 36 }, (_, index) => index + 1));
+    expect(course.notice).toBe("This club has 45 holes mapped; the first 36 are shown.");
+    expect(parse(...holes)).toEqual(course);
+    expect(parse(...holes.slice(0, 36)).notice).toBeUndefined();
+  });
+
+  it("keeps one green a hole: the one at the end of its line, not a practice green beyond it", () => {
+    const hole = only(way({ golf: "green" }, box(0, 345, 12)), way({ golf: "hole" }, [at(0, 0), at(0, 300)]), way({ golf: "green" }, box(0, 300, 10)));
+    expect(hole.greens).toHaveLength(1);
+    expect(polygonArea(hole.greens)).toBeCloseTo(20 * 20, 0);
+  });
+
+  it("gives a double green to both holes that end on it", () => {
+    const course = parse(way({ golf: "hole", ref: "1" }, [at(0, 0), at(0, 300)]), way({ golf: "hole", ref: "2" }, [at(60, 600), at(45, 312)]), way({ golf: "green" }, rect(-15, 290, 60, 320)));
+    expect(course.holes.map((candidate) => Math.round(polygonArea(candidate.greens)))).toEqual([75 * 30, 75 * 30]);
+  });
+
+  it("does not hand a neighbour's green to a hole that has none mapped", () => {
+    // Hole 2's green is 50 m from where hole 1 ends: within reach, but hole 2's, and hole 1 does not end on it.
+    const course = parse(way({ golf: "hole", ref: "1" }, [at(0, 0), at(0, 300)]), way({ golf: "hole", ref: "2" }, [at(350, 300), at(62, 300)]), way({ golf: "green" }, box(60, 300, 10)));
+    expect(course.holes.map((candidate) => Math.round(polygonArea(candidate.greens) / 10))).toEqual([Math.round((Math.PI * 100) / 10), 40]);
+  });
+
+  // A dogleg mapped as a straight line from tee to green, with its fairway swinging 140 m out to the east.
+  const banana = [at(10, 60), at(90, 100), at(140, 170), at(90, 240), at(10, 280), at(20, 262), at(80, 228), at(120, 170), at(80, 112), at(20, 78), at(10, 60)];
+
+  it("gives a dogleg its fairway by the fairway's outline, not its centre", () => {
+    expect(only(way({ golf: "hole" }, [at(0, 0), at(0, 300)]), way({ golf: "fairway" }, banana)).fairways).toHaveLength(1);
+    // The hole next door runs past the bend, nearer the fairway's centre than the hole it belongs to.
+    const course = parse(way({ golf: "hole", ref: "1" }, [at(0, 0), at(0, 300)]), way({ golf: "hole", ref: "2" }, [at(160, 300), at(160, 0)]), way({ golf: "fairway" }, banana));
+    expect(course.holes.map((candidate) => candidate.fairways.length)).toEqual([1, 0]);
+  });
+
+  it("gives a shared fairway to every hole that plays along it", () => {
+    const course = parse(
+      way({ golf: "hole", ref: "1" }, [at(0, 0), at(0, 300)]),
+      way({ golf: "hole", ref: "2" }, [at(40, 300), at(40, 0)]),
+      // A third hole 70 m off: within reach of the fairway, but it is not this hole's.
+      way({ golf: "hole", ref: "3" }, [at(130, 0), at(130, 300)]),
+      way({ golf: "fairway" }, rect(-20, 50, 60, 250)),
+    );
+    expect(course.holes.map((candidate) => candidate.fairways.length)).toEqual([1, 1, 0]);
+    // Each takes the band along its own line, 30 m either side, not the whole 80 m field:
+    // hole 1 at x = 0 gets x from -20 (the field's edge) to 30, hole 2 at x = 40 gets 10 to 60.
+    const spans = course.holes.slice(0, 2).map((candidate) => polygonBounds(candidate.fairways)).map((bounds) => [Math.round(bounds.minX - course.holes[0]!.centreline[0]!.x), Math.round(bounds.maxX - course.holes[0]!.centreline[0]!.x)]);
+    expect(spans).toEqual([[-20, 30], [10, 60]]);
+  });
+
+  it("leaves a fairway only one hole plays whole, however far it reaches", () => {
+    const course = parse(way({ golf: "hole", ref: "1" }, [at(0, 0), at(0, 300)]), way({ golf: "fairway" }, rect(-60, 50, 60, 250)));
+    expect(polygonArea(course.holes[0]!.fairways)).toBeCloseTo(120 * 200, -1);
+  });
+
+  it("projects a course that straddles the antimeridian as one course", () => {
+    const lat = -17;
+    const fiji = (east: number, north: number) => {
+      const lon = 180 + east / (111_320 * Math.cos((lat * Math.PI) / 180));
+      return { lat: lat + north / 110_540, lon: lon > 180 ? lon - 360 : lon };
+    };
+    const course = parse(way({ golf: "hole", ref: "1" }, [fiji(-100, 0), fiji(100, 0)]), way({ golf: "hole", ref: "2" }, [fiji(150, 50), fiji(150, 250)]), way({ golf: "green" }, [fiji(90, -10), fiji(110, -10), fiji(110, 10), fiji(90, 10), fiji(90, -10)]));
+    const [first, second] = course.holes;
+    expect(first!.yards).toBe(219);
+    expect(first!.centreline[1]!.x - first!.centreline[0]!.x).toBeCloseTo(200, 0);
+    expect(second!.centreline[0]!.x - first!.centreline[1]!.x).toBeCloseTo(50, 0);
+    expect(polygonArea(first!.greens)).toBeCloseTo(400, 0);
+  });
+
+  it("joins a multipolygon outline that is split across several ways, whatever their order and direction", () => {
+    // A fairway 40 m wide beside the hole, drawn as three ways: one reversed, none closed alone.
+    const corner = [at(-20, 50), at(20, 50), at(20, 250), at(-20, 250)];
+    const members = [
+      { type: "way", role: "outer", geometry: [corner[2]!, corner[3]!, corner[0]!] },
+      { type: "way", role: "outer", geometry: [corner[0]!, corner[1]!] },
+      { type: "way", role: "outer", geometry: [corner[2]!, corner[1]!] },
+      // An island in it, and a stray way that joins nothing: neither becomes a fairway.
+      { type: "way", role: "inner", geometry: box(0, 150, 3) },
+      { type: "way", role: "outer", geometry: [at(500, 500), at(510, 500)] },
+    ];
+    const course = parseOsmCourse({ elements: [way({ golf: "hole", ref: "1", par: "4" }, [at(0, 0), at(0, 300)]), { type: "relation", id: 7, tags: { golf: "fairway", type: "multipolygon" }, members }] }, "Split");
+    expect(course.holes[0]!.fairways).toHaveLength(1);
+    expect(polygonArea(course.holes[0]!.fairways)).toBeCloseTo(40 * 200, -1);
   });
 });

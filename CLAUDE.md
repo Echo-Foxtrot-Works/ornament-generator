@@ -11,7 +11,7 @@ npm run dev          # the generator on http://localhost:5283
 npm run dev:api      # the course API Worker on http://localhost:8797 (the generator proxies /v1 to it)
 npm run typecheck    # every workspace (svelte-check for the generator)
 npm run lint         # eslint, zero warnings allowed; enforces the import rules below
-npm test             # unit tests for every package
+npm test             # unit tests for every package and the Worker, plus the script tests (npm run test:scripts)
 npm run build        # the public site, into apps/generator/dist
 npm run build:atomm  # the Atomm package (loads the platform SDK)
 npm run verify:atomm # checks that build against the platform's packaging rules

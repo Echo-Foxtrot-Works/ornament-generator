@@ -3,17 +3,20 @@
   import { onMount, tick, untrack } from "svelte";
   import "#lib/atomm/atomm-design.css";
   import "#lib/studio/studio.css";
-  import { connectAtomm, type ExportUpdate } from "#lib/atomm/atomm-bridge.ts";
+  import { connectAtomm } from "#lib/atomm/atomm-bridge.ts";
   import { atommExport, downloadFiles, studioFilename } from "#lib/atomm/export.ts";
   import { t, tm } from "#lib/i18n/i18n.ts";
+  import Alert from "#lib/studio/Alert.svelte";
   import { download, svgBlob, zipBlob } from "#lib/studio/download.ts";
   import Icon from "#lib/studio/Icon.svelte";
   import LookupControl from "#lib/studio/LookupControl.svelte";
   import OrnamentPreview from "#lib/studio/OrnamentPreview.svelte";
   import ParamCards from "#lib/studio/ParamCards.svelte";
   import Preview3D from "#lib/studio/Preview3D.svelte";
+  import PropCard from "#lib/studio/PropCard.svelte";
   import { safeFileName, StudioState } from "#lib/studio/studio.svelte.ts";
   import Tips from "#lib/studio/Tips.svelte";
+  import ZoomMenu from "#lib/studio/ZoomMenu.svelte";
 
   // Inside Atomm the platform draws the Export button and owns the download. Anywhere else the studio offers its own.
   const onPlatform = import.meta.env.VITE_SITE_ENV === "atomm";
@@ -25,7 +28,28 @@
   // changes, and only then: typing a caption must not fetch a course again.
   $effect(() => {
     void studio.resolveInputs;
-    return untrack(() => studio.resolve());
+    untrack(() => studio.resolve());
+  });
+  onMount(() => () => studio.dispose());
+
+  // A load that takes long enough to notice shows its progress over the canvas.
+  // There is no percentage to report, so the number is the time it has taken.
+  const PROGRESS_AFTER_MS = 200;
+  let waiting = $state(false);
+  let elapsed = $state(0);
+  $effect(() => {
+    if (!studio.loading) return;
+    const started = Date.now();
+    const show = setTimeout(() => {
+      elapsed = 0;
+      waiting = true;
+    }, PROGRESS_AFTER_MS);
+    const clock = setInterval(() => (elapsed = Math.round((Date.now() - started) / 1000)), 1000);
+    return () => {
+      clearTimeout(show);
+      clearInterval(clock);
+      waiting = false;
+    };
   });
 
   // The lead rail shows every ornament of the set. Planning them all takes a
@@ -42,7 +66,9 @@
   $effect(() => {
     const items = studio.items;
     const params = $state.snapshot(studio.params);
-    const frame = $state.snapshot(studio.frame);
+    // Only the frame settings a plan depends on: kerf and thickness change no plan, so they must not replan the set.
+    void studio.planFrame;
+    const frame = untrack(() => $state.snapshot(studio.frame));
     let plans = untrack(() => thumbnails);
     const entries: SetEntry[] = [];
     let next = 0;
@@ -84,6 +110,39 @@
   }
   const warningText = (warning: PlanWarning) => t(`warning.${warning.code}`, { ...warning.values, ...(typeof warning.values.name === "string" ? { name: pieceLabel(warning.values.name) } : {}) });
 
+  /** Something the module wants said about its data, such as a club with more holes than are shown. Core's contract has no accessor for it yet. */
+  const notice = $derived.by(() => {
+    const data: unknown = studio.data;
+    return typeof data === "object" && data !== null && "notice" in data && typeof data.notice === "string" && data.notice ? data.notice : undefined;
+  });
+
+  // ── The set, as a listbox: one tab stop, arrows move through the grid, and focus follows the selection. ──
+  const SET_COLUMNS = 3;
+  let setList = $state<HTMLDivElement>();
+  async function selectByKey(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+    const items = studio.items;
+    const index = items.findIndex((item) => item.id === studio.selected?.id);
+    const last = items.length - 1;
+    if (index < 0) return;
+    const forward = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
+    const row = (position: number) => Math.floor(position / SET_COLUMNS);
+    let next: number;
+    if (event.key === "ArrowRight") next = index + forward;
+    else if (event.key === "ArrowLeft") next = index - forward;
+    else if (event.key === "ArrowUp") next = index >= SET_COLUMNS ? index - SET_COLUMNS : index;
+    // Down from above a short last row lands on its last tile.
+    else if (event.key === "ArrowDown") next = row(index) < row(last) ? Math.min(last, index + SET_COLUMNS) : index;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = last;
+    else return;
+    event.preventDefault();
+    const target = items[Math.min(last, Math.max(0, next))];
+    if (!target || target.id === studio.selected?.id) return;
+    studio.selectedId = target.id;
+    await tick();
+    setList?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+  }
+
   const lookups = $derived(paramFields(studio.module.params).filter((entry): entry is [string, LookupField] => entry[1].kind === "lookup"));
   const cutSheet = $derived(studio.current ? ornamentSvg(studio.current, { kerfMm: studio.frame.kerfMm }) : undefined);
   const cutSheetUrl = $derived(cutSheet ? `data:image/svg+xml,${encodeURIComponent(cutSheet)}` : undefined);
@@ -93,15 +152,36 @@
   // Only the Export view lists the files, so only it pays for building them.
   const files = $derived(view === "export" && entries ? downloadFiles(studio, entries) : undefined);
 
-  // ── Canvas zoom and pan (2D and Export). The 3D view has its own camera. ──
-  const ZOOM = { min: 0.5, max: 4, step: 1.25 };
+  // ── Canvas zoom and pan (2D and Export), ported from the platform's template. The 3D view has its own camera. ──
+  // Zoom is a free value: the wheel and a pinch scale continuously around the pointer,
+  // dragging pans, and the readout's menu lists a few levels as shortcuts.
+  const ZOOM = { min: 0.5, max: 4, step: 1.25, levels: [0.5, 0.75, 1, 2, 4] } as const;
   let zoom = $state(1);
   let pan = $state({ x: 0, y: 0 });
+  let panning = $state(false);
   let drag: { x: number; y: number; panX: number; panY: number } | undefined;
+  let canvas = $state<HTMLElement>();
   let scene = $state<Preview3D>();
+  let zoomTrigger = $state<HTMLButtonElement>();
+  let zoomOpen = $state(false);
+  // The readout, and so its menu, exists only in the flat views.
+  $effect(() => {
+    if (view === "3d") zoomOpen = false;
+  });
+  const clampZoom = (level: number) => Math.min(ZOOM.max, Math.max(ZOOM.min, level));
+  /** Scales around a point of the window: what is under it stays under it, so the pan takes up the difference. Without a point, around the canvas centre. */
+  function zoomTo(level: number, atX?: number, atY?: number) {
+    const box = canvas?.getBoundingClientRect();
+    // The artboard is centred on the canvas, and scales about its own centre.
+    const dx = box && atX !== undefined ? atX - box.left - box.width / 2 : 0;
+    const dy = box && atY !== undefined ? atY - box.top - box.height / 2 : 0;
+    const ratio = clampZoom(level) / zoom;
+    pan = { x: dx - (dx - pan.x) * ratio, y: dy - (dy - pan.y) * ratio };
+    zoom *= ratio;
+  }
   function zoomBy(factor: number) {
     if (view === "3d") scene?.zoom(factor);
-    else zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, zoom * factor));
+    else zoomTo(zoom * factor);
   }
   function fit() {
     if (view === "3d") scene?.fit();
@@ -109,17 +189,61 @@
     pan = { x: 0, y: 0 };
   }
   function startPan(event: PointerEvent & { currentTarget: HTMLElement }) {
-    if (view === "3d") return;
+    if (view === "3d" || event.button) return;
     drag = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y };
     event.currentTarget.setPointerCapture(event.pointerId);
-    event.currentTarget.dataset.panning = "";
+    panning = true;
   }
   function movePan(event: PointerEvent) {
     if (drag) pan = { x: drag.panX + event.clientX - drag.x, y: drag.panY + event.clientY - drag.y };
   }
-  function endPan(event: PointerEvent & { currentTarget: HTMLElement }) {
+  function endPan() {
     drag = undefined;
-    delete event.currentTarget.dataset.panning;
+    panning = false;
+  }
+  /**
+   * Wheel and pinch on the 2D stage. A trackpad pinch reaches the page as a wheel
+   * event, so one listener covers both; two fingers on a touch screen come through
+   * touchmove. Both must be able to stop the page from scrolling or zooming instead,
+   * so the listeners are added by hand, not passive.
+   */
+  function gestures(stage: HTMLElement) {
+    let pinch: { gap: number; zoom: number } | undefined;
+    const gap = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      // A mouse wheel may report lines rather than pixels.
+      const pixels = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY;
+      zoomTo(zoom * Math.exp(-pixels / 400), event.clientX, event.clientY);
+    };
+    const touchstart = (event: TouchEvent) => {
+      const [a, b] = event.touches;
+      if (event.touches.length !== 2 || !a || !b) return;
+      pinch = { gap: gap(a, b), zoom };
+      // The first finger already started a pan: drop it, or the pinch pans as well.
+      endPan();
+    };
+    const touchmove = (event: TouchEvent) => {
+      const [a, b] = event.touches;
+      if (!pinch || event.touches.length !== 2 || !a || !b) return;
+      event.preventDefault();
+      zoomTo(pinch.zoom * (gap(a, b) / pinch.gap), (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
+    };
+    const touchend = () => (pinch = undefined);
+    stage.addEventListener("wheel", wheel, { passive: false });
+    stage.addEventListener("touchstart", touchstart, { passive: true });
+    stage.addEventListener("touchmove", touchmove, { passive: false });
+    stage.addEventListener("touchend", touchend);
+    stage.addEventListener("touchcancel", touchend);
+    return {
+      destroy() {
+        stage.removeEventListener("wheel", wheel);
+        stage.removeEventListener("touchstart", touchstart);
+        stage.removeEventListener("touchmove", touchmove);
+        stage.removeEventListener("touchend", touchend);
+        stage.removeEventListener("touchcancel", touchend);
+      },
+    };
   }
 
   // ── Lead rail collapse ──
@@ -135,23 +259,29 @@
   // ── Export ──
   let platformReady = $state(false);
   let platformSlow = $state(false);
-  let exportUpdate = $state.raw<ExportUpdate>();
+  /** What the last export did, in words fixed when it happened: the ornament it names is the one that was sent, whatever is selected since. */
+  let exportNote = $state<string>();
+  let exportedItem = "";
   onMount(() => {
     if (!onPlatform) return;
     const slow = window.setTimeout(() => (platformSlow = true), 8_000);
-    const disconnect = connectAtomm((intent) => atommExport(studio, intent), () => (platformReady = true), (update) => (exportUpdate = update));
+    const disconnect = connectAtomm(
+      (intent) => {
+        exportedItem = selectedLabel;
+        return atommExport(studio, intent);
+      },
+      () => (platformReady = true),
+      (update) => {
+        if (update.phase === "preparing") exportNote = t("export.preparing");
+        else if (update.phase === "error") exportNote = update.message;
+        else exportNote = update.intent === "openInStudio" ? t("export.sent", { item: exportedItem }) : t("export.ready", { count: update.fileCount });
+      },
+    );
     return () => {
       window.clearTimeout(slow);
       disconnect();
     };
   });
-  const exportNote = $derived.by(() => {
-    if (!exportUpdate) return undefined;
-    if (exportUpdate.phase === "preparing") return t("export.preparing");
-    if (exportUpdate.phase === "error") return exportUpdate.message;
-    return exportUpdate.intent === "openInStudio" ? t("export.sent", { item: selectedLabel }) : t("export.ready", { count: exportUpdate.fileCount });
-  });
-
   function downloadOrnament() {
     if (cutSheet && studio.settled) download(studioFilename(studio), svgBlob(cutSheet));
   }
@@ -162,7 +292,7 @@
 
   let tips: Tips;
   let tipsButton: HTMLButtonElement;
-  const kilobytes = (text: string) => `${Math.max(1, Math.round(text.length / 1024))} KB`;
+  const kilobytes = (text: string) => Math.max(1, Math.round(text.length / 1024));
 </script>
 
 <!-- Atomm's layout 3: lead rail, canvas, parameters rail. The platform draws its own top bar above this. -->
@@ -184,39 +314,45 @@
               {label}
               value={String(studio.params[key] ?? "")}
               chosenLabel={String((field.fills ? studio.params[field.fills] : undefined) ?? studio.params[key] ?? "")}
-              onpick={(option) => {
-                studio.params[key] = option?.value ?? "";
-                if (option && field.fills) studio.params[field.fills] = option.label;
-              }}
+              onpick={(option) => studio.choose(key, field, option)}
             />
           {/each}
-          {#if studio.loading}<p class="lookup-note" role="status">{t("set.loading")}</p>{/if}
-          {#if studio.error}<p class="field-message" role="alert">{label(studio.error)}</p>{/if}
+          <!-- Beside the control that started the load, with the way forward. Progress is on the canvas. -->
+          {#if studio.error}
+            <div class="rail-section">
+              <Alert kind="error">{label(studio.error)}</Alert>
+              {#if studio.canRetry}<button type="button" class="btn btn-secondary btn-block" onclick={() => studio.retry()}>{t("load.retry")}</button>{/if}
+            </div>
+          {/if}
+          {#if notice}<Alert kind="warning">{label(notice)}</Alert>{/if}
           <div class="rail-section">
             <h4 id="set-heading">{t("set.heading", { count: studio.items.length })}</h4>
-            <div class="thumb-grid-sm" role="listbox" aria-labelledby="set-heading">
+            <div bind:this={setList} class="thumb-grid-sm" role="listbox" aria-labelledby="set-heading">
               {#each studio.items as item (item.id)}
                 {@const plan = thumbnails[item.id]}
-                <button type="button" class="thumb thumb-sm" role="option" aria-selected={item.id === studio.selected?.id} onclick={() => (studio.selectedId = item.id)}>
-                  <span class="thumb-card">{#if plan}<OrnamentPreview {plan} palette={studio.palette} label="" />{/if}</span>
+                {@const selected = item.id === studio.selected?.id}
+                <button type="button" class="thumb thumb-sm" role="option" aria-selected={selected} tabindex={selected ? 0 : -1} onclick={() => (studio.selectedId = item.id)} onkeydown={selectByKey}>
+                  <!-- The picture is decoration: the label names the hole. -->
+                  <span class="thumb-card" aria-hidden="true">{#if plan}<OrnamentPreview {plan} palette={studio.palette} label="" />{/if}</span>
                   <span class="thumb-label">{itemLabel(item)}</span>
                 </button>
               {/each}
             </div>
           </div>
+          {#if studio.attribution}<p class="rail-credit">{label(studio.attribution)}</p>{/if}
         </div>
       </div>
     </aside>
 
-    <main class="gen-canvas" aria-label={t("canvas.label")}>
+    <main bind:this={canvas} class="gen-canvas" aria-label={t("canvas.label")}>
       {#if view === "3d" && studio.current && studio.selected}
         <Preview3D bind:this={scene} plan={studio.current} palette={studio.palette} thicknessMm={studio.frame.thicknessMm} label={t("canvas.threeD", { item: selectedLabel })} />
       {:else}
         <!-- Panning is a pointer convenience; the zoom buttons do the same job from the keyboard. -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="gen-canvas-stage" onpointerdown={startPan} onpointermove={movePan} onpointerup={endPan} onpointercancel={endPan}>
+        <div class="gen-canvas-stage" data-panning={panning ? "" : undefined} use:gestures onpointerdown={startPan} onpointermove={movePan} onpointerup={endPan} onpointercancel={endPan}>
           {#if studio.current && studio.selected}
-            <div class="artboard" class:sheet={view === "export"} style:transform="translate({pan.x}px, {pan.y}px) scale({zoom})">
+            <div class="artboard" style:transform="translate({pan.x}px, {pan.y}px) scale({zoom})">
               {#if view === "2d"}
                 <OrnamentPreview plan={studio.current} palette={studio.palette} label={t("canvas.assembled", { item: selectedLabel })} />
               {:else}
@@ -224,24 +360,18 @@
               {/if}
             </div>
           {:else}
-            <p class="gen-canvas-hint">{studio.error ? label(studio.error) : t("canvas.empty")}</p>
+            <p class="gen-canvas-hint">{studio.unplannable ? t("canvas.unplannable", { item: selectedLabel }) : studio.error ? label(studio.error) : t("canvas.empty")}</p>
           {/if}
         </div>
       {/if}
 
-      {#if view === "export" && studio.selected}
-        <div class="export-facts">
-          <p>{t("export.studioFile", { file: studioFilename(studio), item: selectedLabel, count: studio.current?.pieces.length ?? 0 })}</p>
-          <p class="legend"><i class="line" style:color={CUT}></i>{t("export.legendCut")} <i class="line" style:color={SCORE}></i>{t("export.legendScore")} <i style:background={ENGRAVE_FILL}></i>{t("export.legendEngrave")}</p>
-          {#if files}
-            <details>
-              <summary>{t("export.files", { files: files.length, count: studio.items.length })}</summary>
-              <ul>{#each files as file (file.filename)}<li><span>{file.filename}</span><span>{kilobytes(file.text)}</span></li>{/each}</ul>
-            </details>
-          {:else}
-            <p>{t("export.listing")}</p>
-          {/if}
-          {#if studio.attribution}<p>{label(studio.attribution)}</p>{/if}
+      <!-- The template's computing state, in place of the preview: while a set loads, what was on screen is not what the settings say. -->
+      {#if waiting}
+        <div class="canvas-progress">
+          <div class="gen-progress">
+            <span class="stage" role="status">{t("progress.stage")}</span><span class="value">{t("progress.elapsed", { seconds: elapsed })}</span>
+            <button type="button" class="btn btn-secondary btn-sm" onclick={() => studio.cancel()}>{t("progress.cancel")}</button>
+          </div>
         </div>
       {/if}
 
@@ -260,30 +390,67 @@
       </div>
       <div class="gen-canvas-bottom">
         <div class="zoom-cluster" role="group" aria-label={t("zoom.label")}>
-          <button type="button" aria-label={t("zoom.out")} onclick={() => zoomBy(1 / ZOOM.step)}><Icon name="minus" /></button>
-          {#if view !== "3d"}<span class="zoom-value" aria-live="polite">{Math.round(zoom * 100)}%</span>{/if}
-          <button type="button" aria-label={t("zoom.in")} onclick={() => zoomBy(ZOOM.step)}><Icon name="plus" /></button>
-          <button type="button" aria-label={t("zoom.fit")} onclick={fit}><Icon name="fit" /></button>
+          <button type="button" aria-label={t("zoom.out")} onclick={() => zoomBy(1 / ZOOM.step)}><Icon name="minus" /><span class="tooltip" aria-hidden="true">{t("zoom.out")}</span></button>
+          <!-- The 3D camera has no percentage to show; its zoom is the two buttons and the wheel. -->
+          {#if view !== "3d"}
+            <button
+              bind:this={zoomTrigger}
+              type="button"
+              class="zoom-value"
+              aria-haspopup="true"
+              aria-expanded={zoomOpen}
+              aria-controls="zoom-levels"
+              onclick={() => (zoomOpen = !zoomOpen)}
+              onkeydown={(event) => {
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                event.preventDefault();
+                zoomOpen = true;
+              }}>{t("zoom.percent", { percent: Math.round(zoom * 100) })}</button>
+          {/if}
+          <button type="button" aria-label={t("zoom.in")} onclick={() => zoomBy(ZOOM.step)}><Icon name="plus" /><span class="tooltip" aria-hidden="true">{t("zoom.in")}</span></button>
+          <button type="button" aria-label={t("zoom.fit")} onclick={fit}><Icon name="fit" /><span class="tooltip" aria-hidden="true">{t("zoom.fit")}</span></button>
         </div>
-        <!-- In the Export view the facts plate takes this corner, and carries the credit itself. -->
-        {#if studio.attribution && view !== "export"}<p class="canvas-credit">{label(studio.attribution)}</p>{/if}
       </div>
     </main>
 
     <aside class="gen-rail gen-rail-params" aria-label={t("params.label")}>
       <div class="gen-params-header">
-        <span class="params-summary">{#if studio.selected && studio.current}{t("params.summary", { item: selectedLabel, pieces: studio.current.pieces.length, loose: looseCount })}{/if}</span>
+        <!-- Display only: the studio holds millimetres and the files are written in millimetres. -->
+        <div class="segmented" role="group" aria-label={t("units.label")}>
+          <button type="button" aria-pressed={studio.unit === "mm"} onclick={() => (studio.unit = "mm")}>{t("unit.mm")}</button>
+          <button type="button" aria-pressed={studio.unit === "in"} onclick={() => (studio.unit = "in")}>{t("units.inch")}</button>
+        </div>
         <button type="button" class="btn btn-secondary" onclick={() => studio.reset()}><Icon name="reset" />{t("params.reset")}</button>
       </div>
       <div class="gen-rail-scroll">
         <div class="gen-params-content">
           <ParamCards {studio} sheetCount={sheets?.length} oversized={sheets?.some((sheet) => sheet.oversized) ?? false} />
+          <!-- What the settings come to: derived results sit in cards at the bottom of the stack, not on the canvas. -->
+          {#if studio.selected && studio.current}
+            <PropCard id="card-selected" title={t("card.selected")}>
+              <div class="field-row"><span class="field-label">{selectedLabel}</span></div>
+              <div class="field-row"><span class="field-label">{t("field.pieces")}</span><span class="value">{studio.current.pieces.length}</span></div>
+              <div class="field-row"><span class="field-label">{t("field.loose")}</span><span class="value">{looseCount}</span></div>
+            </PropCard>
+          {/if}
           {#each studio.current?.warnings ?? [] as warning (warning.message)}
-            <p class="field-message" role="status">{warningText(warning)}</p>
+            <Alert kind="warning">{warningText(warning)}</Alert>
           {/each}
+          {#if view === "export" && studio.selected}
+            <PropCard id="card-files" title={t("card.files")}>
+              <p class="card-note">{t("export.studioFile", { file: studioFilename(studio), item: selectedLabel, count: studio.current?.pieces.length ?? 0 })}</p>
+              <p class="card-note legend"><i class="line" style:color={CUT}></i>{t("export.legendCut")} <i class="line" style:color={SCORE}></i>{t("export.legendScore")} <i style:background={ENGRAVE_FILL}></i>{t("export.legendEngrave")}</p>
+              {#if files}
+                <p class="card-note">{t("export.files", { files: files.length, count: studio.items.length })}</p>
+                <ul class="file-list">{#each files as file (file.filename)}<li><span>{file.filename}</span><span>{t("unit.kb", { size: kilobytes(file.text) })}</span></li>{/each}</ul>
+              {:else}
+                <p class="card-note">{t("export.listing")}</p>
+              {/if}
+            </PropCard>
+          {/if}
         </div>
       </div>
-      <div class="gen-rail-footer export-footer">
+      <div class="gen-rail-footer">
         {#if onPlatform && !platformReady}
           <p class="export-note" role="status">{platformSlow ? t("export.slow") : t("export.connecting")}</p>
         {/if}
@@ -296,5 +463,7 @@
     </aside>
   </div>
   </div>
+  <!-- Outside the app region, whose container query would otherwise be what a fixed box is placed against. -->
+  <ZoomMenu id="zoom-levels" trigger={zoomTrigger} levels={ZOOM.levels} bind:open={zoomOpen} onpick={(level) => (zoom = clampZoom(level))} />
   <Tips bind:this={tips} plan={studio.current} palette={studio.palette} cutSheet={cutSheetUrl} onclose={() => tipsButton.focus()} />
 </div>

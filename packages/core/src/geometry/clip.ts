@@ -34,12 +34,12 @@ const CLIP_TYPES = {
   union: ClipperLib.ClipType.ctUnion,
 } as const;
 
-function execute(subject: ClipperLib.Paths, clip: ClipperLib.Paths, operation: keyof typeof CLIP_TYPES): Polygon[] {
+function execute(subject: ClipperLib.Paths, clip: ClipperLib.Paths, operation: keyof typeof CLIP_TYPES, subjectFill = ClipperLib.PolyFillType.pftNonZero): Polygon[] {
   const clipper = new ClipperLib.Clipper();
   clipper.AddPaths(subject, ClipperLib.PolyType.ptSubject, true);
   clipper.AddPaths(clip, ClipperLib.PolyType.ptClip, true);
   const tree = new ClipperLib.PolyTree();
-  clipper.Execute(CLIP_TYPES[operation], tree, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+  clipper.Execute(CLIP_TYPES[operation], tree, subjectFill, ClipperLib.PolyFillType.pftNonZero);
   return fromTree(tree);
 }
 
@@ -59,6 +59,17 @@ export function unionPolygons(...sets: readonly (readonly Polygon[])[]): Polygon
  */
 export function nonZeroPolygons(rings: readonly (readonly Point2D[])[]): Polygon[] {
   return execute(rings.filter((ring) => ring.length >= 3).map(toPath), [], "union");
+}
+
+/**
+ * Closed rings filled by the even-odd rule: a point is inside when an odd
+ * number of rings enclose it. A ring inside another is a hole whichever way
+ * either winds, which the non-zero rule only gives when they wind against
+ * each other; hand-drawn artwork makes no such promise. The price is that
+ * where two rings partly overlap, the overlap is outside.
+ */
+export function evenOddPolygons(rings: readonly (readonly Point2D[])[]): Polygon[] {
+  return execute(rings.filter((ring) => ring.length >= 3).map(toPath), [], "union", ClipperLib.PolyFillType.pftEvenOdd);
 }
 
 /**

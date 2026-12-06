@@ -1,8 +1,8 @@
 import { offsetPolygons } from "../geometry/clip.ts";
-import { polygonBounds, type Bounds } from "../geometry/shapes.ts";
+import { polygonArea, polygonBounds, type Bounds } from "../geometry/shapes.ts";
 import type { OrnamentPlan, PlanPiece } from "../ornament/stack.ts";
 import type { Point2D } from "../types.ts";
-import { CUT_LINE, ENGRAVE_FILL, ENGRAVE_LINE, escapeXml, formatNumber, pathData, safeName } from "./svg-primitives.ts";
+import { CUT_LINE, ENGRAVE_FILL, ENGRAVE_LINE, escapeXml, formatNumber, pathData, safeName, uniqueNames } from "./svg-primitives.ts";
 
 export interface OrnamentSvgOptions {
   /** Width of the laser's cut. Outer edges move out by half of it and holes in, so pieces come out at size. */
@@ -19,39 +19,57 @@ export function cutBounds(piece: PlanPiece, kerfMm: number): Bounds {
 }
 
 /**
- * One piece as a named root group, moved by (dx, dy). `idPrefix` keeps ids
- * unique when pieces of several ornaments share a sheet.
+ * One piece as a named root group, moved by (dx, dy). `idPrefix` says which
+ * ornament a piece belongs to when several share a sheet. Every id in a file
+ * must be asked of the same `names`, which keeps them unique whatever the
+ * pieces are called.
+ *
+ * The shapes sit directly in the group, with no group per operation: Atomm
+ * wants processing elements straight inside the part, and each shape already
+ * carries its operation in its colour. Their order is the order of work:
+ * - engraving before any cut, while the sheet still holds the piece flat;
+ * - then, for each outline, its holes before its outer edge. Once the outer
+ *   edge is cut the piece is free to drop or tilt, and a hole or pocket cut
+ *   after that lands in the wrong place.
  */
-export function pieceGroup(piece: PlanPiece, kerfMm: number, dx: number, dy: number, idPrefix = ""): string {
+export function pieceGroup(piece: PlanPiece, kerfMm: number, dx: number, dy: number, idPrefix = "", names: (name: string) => string = uniqueNames()): string {
   const moved = (points: readonly Point2D[]) => points.map((point) => ({ x: point.x + dx, y: point.y + dy }));
-  const id = safeName(`${idPrefix}${piece.id}`);
-  const cuts = offsetPolygons(piece.polygons, kerfMm / 2, "miter");
+  const id = names(safeName(`${idPrefix}${piece.id}`));
+  const cutPath = (ring: readonly Point2D[], polygon: number, number: number) => `<path id="${names(`${id}-cut-${polygon}-${number}`)}" d="${pathData(moved(ring), true)}" ${CUT_LINE} stroke-width="${STROKE_MM}"/>`;
 
   const engrave = [
-    ...piece.fills.map((polygon, index) => `<path id="${id}-fill-${index + 1}" d="${[polygon.outer, ...polygon.holes].map((ring) => pathData(moved(ring), true)).join(" ")}" fill="${ENGRAVE_FILL}" fill-rule="evenodd" stroke="none"/>`),
-    ...piece.scores.map((line, index) => `<path id="${id}-score-${index + 1}" d="${pathData(moved(line))}" ${ENGRAVE_LINE} stroke-width="${STROKE_MM}"/>`),
+    ...piece.fills.map((polygon, index) => `<path id="${names(`${id}-fill-${index + 1}`)}" d="${[polygon.outer, ...polygon.holes].map((ring) => pathData(moved(ring), true)).join(" ")}" fill="${ENGRAVE_FILL}" fill-rule="evenodd" stroke="none"/>`),
+    ...piece.scores.map((line, index) => `<path id="${names(`${id}-score-${index + 1}`)}" d="${pathData(moved(line))}" ${ENGRAVE_LINE} stroke-width="${STROKE_MM}"/>`),
   ];
-  const cut = cuts.flatMap((polygon, polygonIndex) => [polygon.outer, ...polygon.holes].map((ring, ringIndex) =>
-    `<path id="${id}-cut-${polygonIndex + 1}-${ringIndex + 1}" d="${pathData(moved(ring), true)}" ${CUT_LINE} stroke-width="${STROKE_MM}"/>`));
+  // Ids keep counting the outer ring as 1, so a path is named the same wherever it comes in the file.
+  // Smallest outline first: one that lies in another's hole is on the offcut, and has to be cut before the offcut drops.
+  const cut = offsetPolygons(piece.polygons, kerfMm / 2, "miter")
+    .map((polygon, index) => ({ polygon, number: index + 1, extent: polygonArea([{ outer: polygon.outer, holes: [] }]) }))
+    .sort((left, right) => left.extent - right.extent)
+    .flatMap(({ polygon, number }) => [...polygon.holes.map((hole, index) => cutPath(hole, number, index + 2)), cutPath(polygon.outer, number, 1)]);
 
-  // Engraving first: a piece can shift once it is cut free.
-  return `<g id="${id}" data-name="${escapeXml(piece.name)}" data-layer="${piece.layer}" data-material="${escapeXml(piece.material)}">`
-    + (engrave.length ? `<g id="${id}-engrave">${engrave.join("")}</g>` : "")
-    + `<g id="${id}-cut">${cut.join("")}</g></g>`;
+  return `<g id="${id}" data-name="${escapeXml(piece.name)}" data-layer="${piece.layer}" data-material="${escapeXml(piece.material)}">${engrave.join("")}${cut.join("")}</g>`;
 }
 
 /**
  * Every piece of one ornament in a row, at physical size in millimetres. Each
  * piece is a named root group, so it shows as one object in Atomm Studio, and
  * coordinates are absolute (no transforms) so importers cannot misplace them.
+ *
+ * Engraving comes before cutting within each piece, not across the file: all
+ * engraving first would need each piece split over two root groups, and one
+ * group per piece is what makes it one object. Nothing is lost by it. Pieces
+ * lie side by side, never inside one another, so cutting one free leaves the
+ * others held by the sheet.
  */
 export function ornamentSvg(plan: OrnamentPlan, options: OrnamentSvgOptions): string {
   const gap = options.gapMm ?? 3;
   let cursor = gap;
   let height = 0;
+  const names = uniqueNames();
   const groups = plan.pieces.filter((piece) => piece.polygons.length).map((piece) => {
     const bounds = cutBounds(piece, options.kerfMm);
-    const group = pieceGroup(piece, options.kerfMm, cursor - bounds.minX, gap - bounds.minY);
+    const group = pieceGroup(piece, options.kerfMm, cursor - bounds.minX, gap - bounds.minY, "", names);
     cursor += bounds.maxX - bounds.minX + gap;
     height = Math.max(height, bounds.maxY - bounds.minY + 2 * gap);
     return group;

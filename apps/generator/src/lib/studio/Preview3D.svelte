@@ -37,18 +37,24 @@
   export const zoom = (factor: number) => scene?.zoom(factor);
 </script>
 
-<div class="scene" bind:this={host} role="img" aria-label={label}>
-  {#if failed}<p class="gen-canvas-hint">{t("canvas.noWebGL")}</p>{/if}
-</div>
+<div class="scene" bind:this={host} role="img" aria-label={label} hidden={failed}></div>
+<!-- Beside the picture, not inside it: an image's contents are not read out. -->
+{#if failed}<p class="gen-canvas-hint note" role="status">{t("canvas.noWebGL")}</p>{/if}
 
 <style>
   .scene {
     position: absolute;
     inset: 0;
-    display: grid;
-    place-items: center;
     cursor: grab;
     touch-action: none;
+  }
+  .note {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: 64px var(--space-300);
   }
   .scene:active {
     cursor: grabbing;

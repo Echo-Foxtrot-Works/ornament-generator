@@ -14,6 +14,7 @@
   "Hole {number}": "Hole {number}",
   "OpenStreetMap has no hole-by-hole layout for this course yet. Try another course, or use an invented one.": "OpenStreetMap belum memiliki tata letak per hole untuk lapangan ini. Coba lapangan lain, atau gunakan lapangan rekaan.",
   "That is not a course this studio can load.": "Lapangan itu tidak dapat dimuat oleh studio ini.",
+  "This club has {count} holes mapped; the first {shown} are shown.": "Klub ini memiliki {count} hole yang dipetakan; {shown} yang pertama ditampilkan.",
   "Course layout © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).": "Tata letak lapangan © kontributor OpenStreetMap, tersedia di bawah Open Database License (openstreetmap.org/copyright).",
   "Caption band": "Pita keterangan",
   "Fairway": "Fairway",

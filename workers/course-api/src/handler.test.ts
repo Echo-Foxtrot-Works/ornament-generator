@@ -132,7 +132,8 @@ describe("course", () => {
     const query = new URLSearchParams(calls[0]!.init?.body as string).get("data")!;
     // The golf test is in the query itself, so a non-course id costs the server a lookup, not an area search.
     expect(query).toContain("way(42)[leisure=golf_course]->.course;");
-    expect(query).toContain("nwr(area.a)[golf];out tags geom;");
+    // Full geometry, members included: "out tags geom" would drop every multipolygon's outline.
+    expect(query).toContain("nwr(area.a)[golf];out geom;");
   });
 
   it("asks every Overpass server at once and takes the first that works", async () => {
@@ -319,7 +320,7 @@ describe("course", () => {
       const after = calls.length;
       expect((await handle(get("/v1/courses/way/42"), env, deps)).status).toBe(200);
       expect(calls).toHaveLength(after);
-      expect([...kept.keys()]).toEqual(["v3/course/way/42"]);
+      expect([...kept.keys()]).toEqual(["v4/course/way/42"]);
     });
 
     it("remembers that the services are down for a minute, at the edge only", async () => {
@@ -354,6 +355,55 @@ describe("course", () => {
       expect(kept.size).toBe(0);
     });
 
+    // A network whose answers wait until the test lets them go, so two requests can overlap.
+    const held = (answer: (call: Call) => Response) => {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      return { release, ...world(async (call) => { await gate; return answer(call); }) };
+    };
+    const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it("fetches a course once for two people who ask at the same moment", async () => {
+      const { deps, calls, release } = held(() => Response.json(overpass));
+      const both = [handle(get("/v1/courses/way/42"), env, deps), handle(get("/v1/courses/way/42"), env, deps)];
+      await turn();
+      release();
+      const [first, second] = await Promise.all(both);
+      // One round: each Overpass server asked once, not once per caller.
+      expect(hosts(calls)).toEqual(["mirror.test", "overpass.test"]);
+      // Each caller has a response of its own to read.
+      expect(first).not.toBe(second);
+      expect(first!.status).toBe(200);
+      expect(await body(first!)).toEqual(await body(second!));
+      expect(((await body(await handle(get("/v1/courses/way/42"), env, deps))).elements as unknown[]).length).toBe(3);
+      expect(calls).toHaveLength(2);
+    });
+
+    it("does not share one course's fetch with a request for another", async () => {
+      const { deps, calls, release } = held(() => Response.json(overpass));
+      const both = [handle(get("/v1/courses/way/42"), env, deps), handle(get("/v1/courses/relation/42"), env, deps)];
+      await turn();
+      release();
+      await Promise.all(both);
+      expect(calls).toHaveLength(4);
+    });
+
+    it("shares a failure between simultaneous requests, and forgets the attempt once it is over", async () => {
+      const { deps, calls, release } = held(() => new Response("busy", { status: 429 }));
+      const both = [handle(get("/v1/courses/way/42"), env, deps), handle(get("/v1/courses/way/42"), env, deps)];
+      await turn();
+      release();
+      const answers = await Promise.all(both);
+      expect(answers.map((response) => response.status)).toEqual([503, 503]);
+      expect((await body(answers[1]!)).error).toMatch(/busy/);
+      // Two Overpass servers, then the element from OpenStreetMap: once.
+      expect(calls).toHaveLength(3);
+      // Nothing is left behind: a later request with nothing cached (another location's cache here) fetches for itself.
+      const fresh = world(() => Response.json(overpass));
+      expect((await handle(get("/v1/courses/way/42"), env, fresh.deps)).status).toBe(200);
+      expect(fresh.calls).toHaveLength(2);
+    });
+
     it("still answers when the shared store is broken", async () => {
       const { deps } = world(() => Response.json(overpass));
       const broken = { ...deps, store: { get: () => Promise.reject(new Error("KV down")), put: () => Promise.reject(new Error("KV down")) } };
@@ -369,7 +419,18 @@ describe("access", () => {
     ["http://localhost:5283", true],
     ["https://www.atomm.com", true],
     ["https://studio.atomm.com", true],
+    ["https://a.b.atomm.com", true],
     ["http://studio.atomm.com", false],
+    // The suffix names hosts on the default https port, not other services on them.
+    ["https://studio.atomm.com:8443", false],
+    ["https://www.atomm.com:8443", false],
+    ["https://studio.atomm.com:443", false],
+    ["https://studio.atomm.com/", false],
+    ["https://user@studio.atomm.com", false],
+    ["https://atomm.com", false],
+    ["https://studio.atomm.com.", false],
+    ["https://notatomm.com", false],
+    ["null", false],
     ["https://evil-atomm.com.example", false],
     ["https://example.com", false],
     ["not a url", false],
@@ -377,6 +438,22 @@ describe("access", () => {
     const response = await handle(get("/health", { origin }), env, deps);
     expect(response.headers.get("access-control-allow-origin")).toBe(allowed ? origin : null);
     expect(response.headers.get("vary")).toBe("Origin");
+  });
+
+  it("marks its JSON as JSON only, whether it is an answer, an error or a cached copy", async () => {
+    const found = world(() => Response.json([place({})]));
+    const responses = [
+      await handle(get("/health"), env, found.deps),
+      await handle(get("/v1/other"), env, found.deps),
+      await handle(get("/v1/courses/search?q=pine+hollow"), env, found.deps),
+      await handle(get("/v1/courses/search?q=pine+hollow"), env, found.deps),
+    ];
+    expect(responses.map((response) => response.status)).toEqual([200, 404, 200, 200]);
+    for (const response of responses) {
+      expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+    }
   });
 
   it("answers a preflight", async () => {

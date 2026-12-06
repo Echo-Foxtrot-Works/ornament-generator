@@ -8,6 +8,14 @@ import type { Point2D, Polygon } from "../types.ts";
 export type ParamValue = number | boolean | string;
 export type ParamValues = Record<string, ParamValue>;
 
+/**
+ * What a module's parameter type must be: every property a `ParamValue`. It is
+ * written against the type's own keys instead of as `ParamValues`, because an
+ * `interface` has no index signature and would be turned away by one, while a
+ * `type` alias of the same shape would pass.
+ */
+export type ParamShape<P> = { [K in keyof P]: ParamValue };
+
 export interface NumberField {
   kind: "number";
   label: string;
@@ -118,14 +126,23 @@ export interface DesignRegion {
 export interface DesignEngraving {
   id: string;
   layer: LayerRole;
-  /** `line` is scored along the path; `fill` is raster-engraved inside closed paths. */
+  /**
+   * `line` is scored along the path. `fill` is raster-engraved inside closed
+   * paths, and the paths of one engraving are read together by the even-odd
+   * rule: a point is engraved when an odd number of them enclose it. A path
+   * inside another is therefore a hole (an island in a lake stays bare),
+   * whichever way either is wound. It also means that where two paths of one
+   * engraving partly overlap, the overlap is left bare: put shapes that should
+   * merge in separate engravings.
+   */
   kind: "line" | "fill";
   paths: Point2D[][];
 }
 
 export interface DesignText {
   id: string;
-  layer: LayerRole;
+  /** Captions go on a plate. Accents are small loose pieces with no fixed place for a line of text. */
+  layer: "back" | "frame";
   /** Core decides where each role sits on the chosen frame shape. */
   role: "title" | "caption" | "badge";
   text: string;
@@ -156,8 +173,15 @@ export interface ItemRef {
 
 /** What core tells a module about the space it is composing into. */
 export interface FrameContext {
-  /** The box the artwork may fill, centred on the origin. */
+  /** The box the artwork may fill, centred on the origin. It bounds the window; the window does not fill it. */
   artwork: { widthMm: number; heightMm: number };
+  /**
+   * The opening inside the ring, in ornament space. On a disc it is a circle
+   * and on a hexagon a hexagon, so the corners of `artwork` lie under the
+   * ring: a module that needs something to show through, such as a green,
+   * should check it against this.
+   */
+  window: Polygon[];
   /** Narrowest strip that survives cutting; thinner features should be merged or engraved. */
   minFeatureMm: number;
 }
@@ -178,7 +202,7 @@ export interface DataIO {
  * that may touch the network; `items` and `compose` are pure, so a parameter
  * change that needs no new data re-composes without waiting.
  */
-export interface OrnamentModule<P extends ParamValues = ParamValues, D = unknown> {
+export interface OrnamentModule<P extends ParamShape<P> = ParamValues, D = unknown> {
   /** Kebab-case, stable forever: saved projects refer to it. */
   readonly id: string;
   readonly name: string;

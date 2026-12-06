@@ -1,7 +1,7 @@
 import type { ItemRef } from "../module/contract.ts";
 import type { OrnamentPlan, PlanPiece } from "../ornament/stack.ts";
 import { cutBounds, pieceGroup } from "./ornament-svg.ts";
-import { ENGRAVE_LINE, formatNumber, safeName } from "./svg-primitives.ts";
+import { ENGRAVE_LINE, formatNumber, safeName, uniqueNames } from "./svg-primitives.ts";
 
 /** One ornament of a set, planned. */
 export interface SetEntry {
@@ -25,6 +25,12 @@ export interface Sheet {
   material: string;
   /** 1-based, within the material. */
   index: number;
+  /**
+   * What to call the file, e.g. "light-green-2.svg": unique within the set,
+   * which the material's name alone is not once it is made safe for a file
+   * system ("Light Green" and "light-green" are two materials and one name).
+   */
+  fileName: string;
   widthMm: number;
   heightMm: number;
   /** True when a piece is bigger than the stock, so the sheet was enlarged to hold it. */
@@ -59,10 +65,12 @@ interface Cluster {
   width: number;
   height: number;
   pieceCount: number;
-  render(x: number, y: number): string;
+  /** `names` hands out the ids of the sheet the cluster lands on. */
+  render(x: number, y: number, names: (name: string) => string): string;
 }
 
-function cluster(entry: SetEntry, number: number, pieces: PlanPiece[], options: Required<SheetOptions>): Cluster {
+/** `owner` is the ornament's name in ids: its item id made safe, and unique within the set. */
+function cluster(owner: string, number: number, pieces: PlanPiece[], options: Required<SheetOptions>): Cluster {
   // Loose pieces of different ornaments look alike once cut, so each cluster of them carries its ornament's number.
   const labelled = pieces.some((piece) => piece.kind === "loose");
   const labelWidth = labelled ? scoredNumber(number, 0, 0, LABEL_HEIGHT_MM).width + options.gapMm : 0;
@@ -73,15 +81,17 @@ function cluster(entry: SetEntry, number: number, pieces: PlanPiece[], options: 
     width,
     height,
     pieceCount: pieces.length,
-    render: (x, y) => {
+    render: (x, y, names) => {
+      // Asked for first, as it is written first: ids are handed out in the order of the file.
+      const label = labelled ? `<g id="${names(`${owner}-${safeName(pieces[0]!.material, "material")}-label`)}">${scoredNumber(number, x, y, LABEL_HEIGHT_MM).svg}</g>` : "";
       let cursor = x + labelWidth;
       const groups = pieces.map((piece, index) => {
         const box = boxes[index]!;
-        const group = pieceGroup(piece, options.kerfMm, cursor - box.minX, y - box.minY, `${safeName(entry.item.id)}-`);
+        const group = pieceGroup(piece, options.kerfMm, cursor - box.minX, y - box.minY, `${owner}-`, names);
         cursor += box.maxX - box.minX + options.gapMm;
         return group;
       });
-      return (labelled ? `<g id="${safeName(entry.item.id)}-${safeName(pieces[0]!.material)}-label">${scoredNumber(number, x, y, LABEL_HEIGHT_MM).svg}</g>` : "") + groups.join("");
+      return label + groups.join("");
     },
   };
 }
@@ -90,26 +100,36 @@ function cluster(entry: SetEntry, number: number, pieces: PlanPiece[], options: 
  * Every piece of a set, sorted onto sheets by material, so each colour of
  * stock is cut once for the whole set. Packing is by rows, tallest first:
  * simple, and close to tight for pieces that are mostly round.
+ *
+ * On a sheet, as in `ornamentSvg`, engraving comes before cutting within each
+ * piece rather than across the file: a piece stays one root group, and cutting
+ * one piece free does not move its neighbours.
  */
 export function materialSheets(entries: readonly SetEntry[], sheetOptions: SheetOptions): Sheet[] {
   const options = { marginMm: 3, gapMm: 2, ...sheetOptions };
   const innerWidth = options.sheetWidthMm - 2 * options.marginMm;
   const innerHeight = options.sheetHeightMm - 2 * options.marginMm;
+  // Names are made unique once for the set, in its own order, so a piece is called the same on every sheet
+  // and two ornaments whose ids read alike once made safe (or not at all: "ornament") stay apart.
+  const ownerNames = uniqueNames();
+  const owners = entries.map((entry) => ownerNames(safeName(entry.item.id)));
+  const fileNames = uniqueNames();
   const materials = [...new Set(entries.flatMap((entry) => entry.plan.pieces.filter((piece) => piece.polygons.length).map((piece) => piece.material)))];
 
   return materials.flatMap((material) => {
+    const fileStem = fileNames(safeName(material, "material"));
     const clusters = entries
-      .map((entry, index) => ({ entry, number: index + 1, pieces: entry.plan.pieces.filter((piece) => piece.material === material && piece.polygons.length) }))
+      .map((entry, index) => ({ owner: owners[index]!, number: index + 1, pieces: entry.plan.pieces.filter((piece) => piece.material === material && piece.polygons.length) }))
       .filter((group) => group.pieces.length)
-      .map((group) => cluster(group.entry, group.number, group.pieces, options))
+      .map((group) => cluster(group.owner, group.number, group.pieces, options))
       .sort((left, right) => right.height - left.height);
 
-    const sheets: { content: string[]; pieceCount: number; width: number; height: number; oversized: boolean }[] = [];
+    const sheets: { content: string[]; names: (name: string) => string; pieceCount: number; width: number; height: number; oversized: boolean }[] = [];
     let x = 0;
     let y = 0;
     let rowHeight = 0;
     const newSheet = () => {
-      sheets.push({ content: [], pieceCount: 0, width: options.sheetWidthMm, height: options.sheetHeightMm, oversized: false });
+      sheets.push({ content: [], names: uniqueNames(), pieceCount: 0, width: options.sheetWidthMm, height: options.sheetHeightMm, oversized: false });
       x = 0;
       y = 0;
       rowHeight = 0;
@@ -129,7 +149,7 @@ export function materialSheets(entries: readonly SetEntry[], sheetOptions: Sheet
         sheet.width = Math.max(sheet.width, unit.width + 2 * options.marginMm);
         sheet.height = Math.max(sheet.height, y + unit.height + 2 * options.marginMm);
       }
-      sheet.content.push(unit.render(options.marginMm + x, options.marginMm + y));
+      sheet.content.push(unit.render(options.marginMm + x, options.marginMm + y, sheet.names));
       sheet.pieceCount += unit.pieceCount;
       x += unit.width + options.gapMm;
       rowHeight = Math.max(rowHeight, unit.height);
@@ -138,6 +158,8 @@ export function materialSheets(entries: readonly SetEntry[], sheetOptions: Sheet
     return sheets.map((sheet, index): Sheet => ({
       material,
       index: index + 1,
+      // The sheet number comes last, so two stems can never spell one file between them.
+      fileName: `${fileStem}-${index + 1}.svg`,
       widthMm: sheet.width,
       heightMm: sheet.height,
       oversized: sheet.oversized,

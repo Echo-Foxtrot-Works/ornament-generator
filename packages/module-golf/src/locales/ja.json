@@ -14,6 +14,7 @@
   "Hole {number}": "{number} 番ホール",
   "OpenStreetMap has no hole-by-hole layout for this course yet. Try another course, or use an invented one.": "OpenStreetMap には、このコースのホールごとのレイアウトがまだありません。別のコースを試すか、架空のコースを使ってください。",
   "That is not a course this studio can load.": "このコースは読み込めません。",
+  "This club has {count} holes mapped; the first {shown} are shown.": "このクラブには {count} ホールが登録されています。最初の {shown} ホールを表示しています。",
   "Course layout © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).": "コースレイアウト © OpenStreetMap contributors。Open Database License のもとで提供されています(openstreetmap.org/copyright)。",
   "Caption band": "キャプション帯",
   "Fairway": "フェアウェイ",

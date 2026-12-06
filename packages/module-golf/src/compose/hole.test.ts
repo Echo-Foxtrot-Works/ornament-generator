@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFrame, clipPolygons, DEFAULT_FRAME, frameContext, FRAME_SHAPES, planOrnament, polygonArea, unionPolygons, type Point2D, type Polygon } from "@ornaments/core";
+import { buildFrame, clipPolygons, DEFAULT_FRAME, frameContext, FRAME_SHAPES, offsetPolygons, planOrnament, polygonArea, unionPolygons, type Point2D, type Polygon } from "@ornaments/core";
 import type { HoleModel } from "../model.ts";
 import { composeHole } from "./hole.ts";
 
@@ -35,6 +35,41 @@ describe("composeHole with features off the hole's line", () => {
         const resting = polygonArea(clipPolygons(piece.polygons, frameLevel, "intersection")) / polygonArea(piece.polygons);
         expect(resting, piece.id).toBeGreaterThan(0.95);
       }
+    });
+  });
+});
+
+// The artwork box bounds the window but the window does not fill it. A dogleg stands with its tee and
+// green well to one side, and the top corner of the box lies under the ring of a disc or a hexagon.
+describe("composeHole keeps the green in the window", () => {
+  /** A strip of fairway from one point to another. */
+  const strip = (from: Point2D, to: Point2D, half: number): Polygon => {
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    const side = { x: (-(to.y - from.y) / length) * half, y: ((to.x - from.x) / length) * half };
+    return { outer: [{ x: from.x - side.x, y: from.y - side.y }, { x: to.x - side.x, y: to.y - side.y }, { x: to.x + side.x, y: to.y + side.y }, { x: from.x + side.x, y: from.y + side.y }], holes: [] };
+  };
+  /** 220 m north, then a turn of `degrees` to the right (left when negative) and 160 m more. */
+  const dogleg = (degrees: number): HoleModel => {
+    const corner = { x: 0, y: 220 };
+    const turn = (degrees * Math.PI) / 180;
+    const pin = { x: corner.x + 160 * Math.sin(turn), y: corner.y + 160 * Math.cos(turn) };
+    return hole([{ x: 0, y: 0 }, corner, pin], { par: 4, yards: 415, tees: [box(0, -3, 4)], greens: [box(pin.x, pin.y, 9)], fairways: [strip({ x: 0, y: 60 }, corner, 14), strip(corner, { x: corner.x + 130 * Math.sin(turn), y: corner.y + 130 * Math.cos(turn) }, 14)] });
+  };
+
+  describe.each([60, -60, 90, -90, 110, -110])("a dogleg of %i degrees", (degrees) => {
+    it.each(FRAME_SHAPES)("shows the whole green and its apron on a %s", (shape) => {
+      const config = { ...DEFAULT_FRAME, shape };
+      const frame = buildFrame(config);
+      const design = composeHole(dogleg(degrees), { title: "Test", showYardage: true, trees: true }, frameContext(frame));
+      const plan = planOrnament(design, config);
+      expect(plan.warnings.map((warning) => `${warning.code}:${warning.regionId ?? ""}`)).toEqual([]);
+      expect(plan.pieces.find((piece) => piece.id === "frame")!.polygons).toHaveLength(1);
+
+      const green = plan.pieces.filter((piece) => piece.id === "green");
+      expect(green).toHaveLength(1);
+      // The piece is all of what was drawn, but for its corners, which the cut rounds; and the grass around it shows too. The apron is 1.2 mm.
+      expect(polygonArea(green[0]!.polygons) / polygonArea(design.regions.find((region) => region.id === "green")!.polygons)).toBeGreaterThan(0.98);
+      expect(polygonArea(clipPolygons(offsetPolygons(green[0]!.polygons, 1.15), frame.window, "difference"))).toBeLessThan(1e-3);
     });
   });
 });

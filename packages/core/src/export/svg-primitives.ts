@@ -25,8 +25,21 @@ export function pathData(points: readonly Point2D[], closePath = false): string 
   return commands.join(" ");
 }
 
+/** Whether XML 1.0 allows a character at all. One it does not allow cannot be written even as `&#1;`. */
+function xmlCharacter(code: number): boolean {
+  return code === 0x9 || code === 0xa || code === 0xd || (code >= 0x20 && code <= 0xd7ff) || (code >= 0xe000 && code <= 0xfffd) || code >= 0x10000;
+}
+
+/**
+ * Text for an attribute or element. Besides escaping markup it drops what
+ * XML forbids outright (control characters other than tab, line feed and
+ * carriage return, half of a surrogate pair, U+FFFE and U+FFFF): a name pasted
+ * with one of those in it would otherwise make the whole file unreadable.
+ */
 export function escapeXml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  // Iterating a string goes by code point, so half a surrogate pair arrives alone, as a code in D800 to DFFF.
+  const legal = [...text].filter((character) => xmlCharacter(character.codePointAt(0)!)).join("");
+  return legal.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 /** A file or SVG id segment: lower-case words joined by hyphens. Accented letters keep their base letter. */
@@ -34,4 +47,21 @@ export function safeName(name: string, fallback = "ornament"): string {
   const plain = name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
   const value = plain.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   return value || fallback;
+}
+
+/**
+ * Hands out names that are not yet taken, adding "-2", "-3" and so on to one
+ * that is. `safeName` maps many names to one ("Light Green" and "light-green";
+ * every name in a script it cannot spell), and two files of one name in a zip,
+ * or two ids in one SVG, silently lose one. The result depends only on the
+ * order of asking, so the same set always gets the same names.
+ */
+export function uniqueNames(): (name: string) => string {
+  const taken = new Set<string>();
+  return (name) => {
+    let candidate = name;
+    for (let count = 2; taken.has(candidate); count += 1) candidate = `${name}-${count}`;
+    taken.add(candidate);
+    return candidate;
+  };
 }

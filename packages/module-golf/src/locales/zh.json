@@ -14,6 +14,7 @@
   "Hole {number}": "第 {number} 洞",
   "OpenStreetMap has no hole-by-hole layout for this course yet. Try another course, or use an invented one.": "OpenStreetMap 暂时没有这个球场的逐洞布局。请换一个球场,或使用虚构球场。",
   "That is not a course this studio can load.": "本工具无法加载这个球场。",
+  "This club has {count} holes mapped; the first {shown} are shown.": "该球会在地图上共有 {count} 个洞，这里显示前 {shown} 个。",
   "Course layout © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).": "球场布局 © OpenStreetMap 贡献者,依据 Open Database License 提供(openstreetmap.org/copyright)。",
   "Caption band": "标题条",
   "Fairway": "球道",

@@ -37,6 +37,11 @@ function normalAt(line: Point2D[], index: number): Point2D {
   return { x: -(after.y - before.y) / length, y: (after.x - before.x) / length };
 }
 
+/** How far a blob can reach beyond its nominal radius: both of its waves cresting together. */
+const BLOB_REACH = 1.24;
+/** Rough left between a par 3's pond and its line of play, in metres. */
+const POND_CLEAR_M = 8;
+
 /** An organic closed shape: an ellipse whose radius wanders a little, turned by `rotation`. */
 function blob(rng: Rng, centre: Point2D, radiusX: number, radiusY: number, rotation: number, segments = 40): Polygon {
   const wobble = [2, 3].map((lobes) => ({ lobes, amount: rng.range(0.03, 0.12), phase: rng.range(0, Math.PI * 2) }));
@@ -110,7 +115,9 @@ export function proceduralHole(number: number, par: HoleModel["par"], rng: Rng):
   if (rng.chance(0.4)) {
     const { point, normal } = at(par === 3 ? rng.range(0.4, 0.6) : rng.range(0.35, 0.7));
     const radiusX = rng.range(16, 26);
-    const offset = rng.sign() * (par === 3 ? rng.range(22, 35) : halfWidth + radiusX + rng.range(4, 12));
+    // On a par 3 the pond lies beside the line of play, never across it: at least its own half-width away, at its
+    // widest wobble, and a little more. The larger of the two keeps the draws, and so every other hole, as they were.
+    const offset = rng.sign() * (par === 3 ? Math.max(rng.range(22, 35), radiusX * BLOB_REACH + POND_CLEAR_M) : halfWidth + radiusX + rng.range(4, 12));
     water.push(blob(rng, { x: point.x + normal.x * offset, y: point.y + normal.y * offset }, radiusX, rng.range(24, 42), Math.atan2(normal.y, normal.x)));
   }
 

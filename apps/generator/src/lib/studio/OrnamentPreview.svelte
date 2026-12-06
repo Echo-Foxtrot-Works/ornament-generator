@@ -37,6 +37,7 @@
     height: 100%;
   }
   .piece {
-    filter: drop-shadow(0.3px 0.6px 0.5px rgb(0 0 0 / 0.4));
+    /* The platform's darkest neutral, thinned: no colour of the studio's own. */
+    filter: drop-shadow(0.3px 0.6px 0.5px color-mix(in srgb, var(--color-bg-inverse) 40%, transparent));
   }
 </style>

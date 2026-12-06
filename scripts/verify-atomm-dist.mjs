@@ -24,6 +24,9 @@ try {
 }
 const name = (path) => relative(dist, path);
 
+// Cloudflare's header file belongs to the public site only. Here it would be one more file in the package, and a sign of a mixed-up build.
+if (all.some((path) => name(path) === "_headers")) problems.push("_headers is in the build. That file is for the public site; rebuild with `npm run build:atomm`.");
+
 const pages = all.filter((path) => path.endsWith(".html"));
 if (!pages.some((path) => name(path) === "index.html")) problems.push("index.html is missing.");
 for (const page of pages) {

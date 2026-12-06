@@ -38,7 +38,7 @@ function readme(entries: readonly SetEntry[], sheets: readonly Sheet[], options:
     "              small pieces is the number of the ornament they belong to.",
     "",
     "Sheets",
-    ...sheets.map((sheet) => `  sheets/${sheetName(sheet)}  ${sheet.pieceCount} piece(s)${sheet.oversized ? "  LARGER THAN YOUR STOCK: a piece does not fit the sheet size given" : ""}`),
+    ...sheets.map((sheet) => `  sheets/${sheet.fileName}  ${sheet.pieceCount} piece(s)${sheet.oversized ? "  LARGER THAN YOUR STOCK: a piece does not fit the sheet size given" : ""}`),
     "",
     "Assembly, for each ornament",
     "  1. Back plate at the bottom, scored side up.",
@@ -52,8 +52,6 @@ function readme(entries: readonly SetEntry[], sheets: readonly Sheet[], options:
   ].join("\n");
 }
 
-const sheetName = (sheet: Sheet) => `${safeName(sheet.material)}-${sheet.index}.svg`;
-
 /**
  * Everything a maker needs for a set, as text files. Zipping them is the
  * app's job, so core stays free of an archive library.
@@ -61,11 +59,12 @@ const sheetName = (sheet: Sheet) => `${safeName(sheet.material)}-${sheet.index}.
 export function exportPackage(entries: readonly SetEntry[], options: PackageOptions): PackageFile[] {
   const sheets = materialSheets(entries, options);
   const digits = String(entries.length).length;
+  // The running number in front keeps an ornament's file name unique even when ids read alike once made safe.
   return [
     { path: "README.txt", text: readme(entries, sheets, options) },
     ...(options.attribution ? [{ path: "ATTRIBUTION.txt", text: `${options.attribution}\n` }] : []),
     ...(options.project ? [{ path: "project.json", text: `${JSON.stringify(options.project, null, 2)}\n` }] : []),
     ...entries.map((entry, index) => ({ path: `ornaments/${String(index + 1).padStart(digits, "0")}-${safeName(entry.item.id)}.svg`, text: ornamentSvg(entry.plan, options) })),
-    ...sheets.map((sheet) => ({ path: `sheets/${sheetName(sheet)}`, text: sheet.svg })),
+    ...sheets.map((sheet) => ({ path: `sheets/${sheet.fileName}`, text: sheet.svg })),
   ];
 }

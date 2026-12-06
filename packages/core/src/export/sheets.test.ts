@@ -74,6 +74,42 @@ describe("materialSheets", () => {
   });
 });
 
+describe("names that read alike once made safe", () => {
+  // Two materials that differ only in spelling, and two ornaments whose ids are in a script `safeName` cannot spell.
+  const twoGreens: OrnamentDesign = {
+    regions: [
+      { id: "a", name: "A", layer: "frame", attach: "glue", material: "Light Green", polygons: [solid(circle({ x: -10, y: 0 }, 5))] },
+      { id: "b", name: "B", layer: "frame", attach: "glue", material: "light-green", polygons: [solid(circle({ x: 10, y: 0 }, 5))] },
+    ],
+    engravings: [],
+    texts: [],
+  };
+  const alike: SetEntry[] = ["一番", "二番", "Hole 1", "hole-1"].map((id) => ({ item: { id, label: id }, plan: planOrnament(twoGreens, frame) }));
+
+  it("gives every sheet its own file name", () => {
+    const sheets = materialSheets(alike, stock);
+    expect(sheets.map((sheet) => `${sheet.material}: ${sheet.fileName}`)).toEqual(["back: back-1.svg", "frame: frame-1.svg", "Light Green: light-green-1.svg", "light-green: light-green-2-1.svg"]);
+    const paths = exportPackage(alike, { ...stock, title: "Alike" }).map((file) => file.path);
+    expect(new Set(paths).size).toBe(paths.length);
+    expect(paths).toContain("sheets/light-green-1.svg");
+    expect(paths).toContain("sheets/light-green-2-1.svg");
+    expect(exportPackage(alike, { ...stock, title: "Alike" })[0]!.text).toContain("sheets/light-green-2-1.svg  4 piece(s)");
+  });
+
+  it("gives every element of a sheet its own id, and the same ornament the same name on every sheet", () => {
+    const sheets = materialSheets(alike, stock);
+    for (const sheet of sheets) {
+      const all = [...sheet.svg.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
+      expect(all.length).toBeGreaterThan(0);
+      expect(new Set(all).size).toBe(all.length);
+    }
+    expect(ids(sheets[0]!.svg).sort()).toEqual(["hole-1-2-back", "hole-1-back", "ornament-2-back", "ornament-back"]);
+    expect(ids(sheets[2]!.svg).sort()).toEqual(["hole-1-2-a", "hole-1-a", "ornament-2-a", "ornament-a"]);
+    // Asked twice, the same answer.
+    expect(materialSheets(alike, stock).map((sheet) => sheet.svg)).toEqual(sheets.map((sheet) => sheet.svg));
+  });
+});
+
 describe("exportPackage", () => {
   it("ships a file per ornament, the sheets, and the notes that go with them", () => {
     const files = exportPackage(entries, { ...stock, title: "Pine Hollow", attribution: "Map data (c) OpenStreetMap contributors", project: createProjectConfig("golf", { seed: 7 }) });

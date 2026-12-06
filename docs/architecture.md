@@ -36,15 +36,15 @@ A module reaches the network only through the `DataIO` it is handed. A `lookup` 
 `planOrnament` (`packages/core/src/ornament/stack.ts`) turns a design into pieces, and these are the rules it applies:
 
 - Artwork is clipped to the body; inlays to the window.
-- Anything narrower than `MIN_FEATURE_MM` (1.5 mm) is removed. A region that leaves nothing is reported as `empty-region`.
+- Anything narrower than `MIN_FEATURE_MM` (1.5 mm) is removed, and so is a hole too small to cut. A region that leaves nothing is reported as `empty-region`. A narrow slit open to an edge is not caught.
 - The frame plate is the ring plus bridged regions, minus a pocket for each inlay. Only the largest connected part is kept; the rest is reported as `detached`.
 - Where loose regions on one layer overlap, the later one in the module's list keeps the area.
 - Each loose piece's outline is scored on whatever it is glued to: inlays on the back plate, accents on the frame plate and inlays.
 - An accent with less than half its area resting on the frame layer is reported as `unsupported`. It is still cut.
 
-Text never leaves core as text. `planOrnament` sets each caption in Lora (`packages/core/src/text/`, glyph outlines baked into the package), shrinks a line that is wider than the material where it sits, clips it to the piece and adds the letters to the piece's `fills`. An exported file therefore needs no font where it is opened. `piece.texts` records what the letters say and where.
+Text never leaves core as text. `planOrnament` sets each caption in Lora (`packages/core/src/text/`, glyph outlines baked into the package) and fits it to the material it will be seen on: the piece itself, or for the back plate the part of it inside the window, since the frame covers the rest. A line that would still be cut by an edge is shrunk further; if it cannot be made to fit, what is left is engraved and a `text-clipped` warning says so. The letters are added to the piece's `fills`. An exported file therefore needs no font where it is opened. `piece.texts` records what the letters say and where.
 
-Kerf is not part of the plan. `ornamentSvg` applies it at export: outer edges move out by half the kerf and holes move in, so an inlay and its pocket fit.
+Kerf is not part of the plan. `ornamentSvg` applies it at export: outer edges move out by half the kerf and holes move in, so an inlay and its pocket fit. Within each piece the file lists engraving first, then holes, then the outer edge, so nothing is cut free before the work inside it is done. Every shape sits directly in its piece's one root group, as Atomm's grouping spec prefers. The paths of one `fill` engraving are read together by the even-odd rule, so a ring is a ring.
 
 ## How a golf hole becomes an ornament
 
@@ -66,7 +66,17 @@ A test builds every hole of several seeded courses on every frame shape and requ
 
 ### Real courses
 
-`source/osm.ts` builds the same `HoleModel` from OpenStreetMap. A hole there is a line from tee to green (`golf=hole`, with `ref` and `par`); the tee, fairway, green and hazards are separate areas with no link to their hole, so each area goes to the hole it lies nearest, within a reach. A hole with no green mapped gets a stand-in. A course with no `golf=hole` lines cannot be built, and the parser says so; many courses are mapped only as an outline.
+`source/osm.ts` builds the same `HoleModel` from OpenStreetMap. A hole there is a line from tee to green (`golf=hole`, with `ref` and `par`); the tee, fairway, green and hazards are separate areas with no link to their hole. The parser's rules:
+
+- The order the server lists things in never matters: everything is sorted by position first.
+- A hole line drawn green to tee is turned round, judged by where the tees and greens are.
+- Each hole gets one green, the one nearest the end of its line. A green or fairway that two holes plainly share (common on links courses) goes to both; a shared fairway is trimmed to a band along each hole's own line, because the whole field would dwarf the hole.
+- A fairway is matched by its outline, not its centre, so a dogleg mapped as a straight line keeps its curved fairway.
+- An outline mapped as a multipolygon in several ways is joined into rings.
+- A club with repeated hole numbers (27 or 36 holes in loops) is numbered loop by loop. More than 36 holes are cut to the first 36, and `CourseModel.notice` says so; the studio shows it.
+- A hole with no green mapped gets a stand-in. A course with no `golf=hole` lines cannot be built, and the parser says so; many courses are mapped only as an outline.
+
+`compose/hole.ts` then makes sure every green lies inside the frame's window (`FrameContext.window`), shifting or shrinking the hole a little on pointed frames.
 
 The data arrives through the course API (`workers/course-api`, see its README): Nominatim for search; for layout Overpass, with OpenStreetMap's own API as the fallback, and a shared store so each course is fetched once. Whatever the source, it hands on elements in Overpass's shape, so the parser can change without flushing a cache.
 
@@ -108,12 +118,16 @@ The studio is Atomm's layout 3 everywhere, standalone included: one interface to
 | Region | Holds |
 | --- | --- |
 | Lead rail | How the set is chosen: the module's `lookup` parameters (course search) and a tile for every ornament of the set |
-| Canvas | 2D design (the assembled ornament), 3D preview, Export (the file Open in Studio sends). View tabs top-centre, Tips top-end, zoom bottom-start |
-| Parameters rail | Property cards: the frame, the module's other parameters built from its schema, and the sheet size for a full set. Reset in the header; export pinned in the footer |
+| Canvas | 2D design (the assembled ornament), 3D preview, Export (the file Open in Studio sends). View tabs top-centre, Tips top-end, zoom bottom-start, and nothing else. A loading course shows a progress block with Cancel here |
+| Parameters rail | Property cards: the frame, the module's other parameters built from its schema, the sheet size for a full set, the selected ornament's facts, and in the Export view the files. A mm / inch toggle (display only) and Reset in the header; export pinned in the footer |
 
 `apps/generator/src/lib/atomm/atomm-design.css` is the platform's stylesheet, scoped under `.atomm-workbench`. It is vendored: re-sync it from the template rather than editing it. The studio's own rules are in `lib/studio/studio.css` and use the platform's tokens.
 
 The 3D preview (`lib/studio/scene3d.ts`) extrudes each piece to the sheet thickness at its layer's height and draws its scoring and engraving, captions included, onto a texture on its top face. three.js loads only when the view is opened. It renders when something changes and has no loop.
+
+## Loading a course
+
+`StudioState` treats the data on screen and the settings as one thing. Choosing a course starts a load; until it lands, export is refused. Cancelling, or a failure, puts the settings the data depends on (and the name a lookup filled in) back to those of the course on screen, so the preview never shows one course under another's name. A failure keeps its message and offers Retry. Requests carry a timeout and an abort signal.
 
 ## Languages
 
@@ -134,6 +148,7 @@ The translations were written by a language model and have not been read by nati
 - `lib/atomm/atomm-bridge.ts` registers the `export` hook, waiting for an SDK that loads late. `lib/atomm/export.ts` decides what each intent gets: **Open in Studio** receives the selected ornament as one SVG, because Studio is one job on one bed; **Download** receives the full set, with flat file names.
 - All URLs are relative (`paths.relative`): Atomm serves the package from a path it chooses.
 - The package must be built with `VITE_COURSE_API_URL` set to the deployed course API's HTTPS origin (`https://ornaments.echofoxtrot.works`), since it cannot call its own host.
+- The public build writes `dist/_headers` (`scripts/write-static-headers.mjs`): a Content-Security-Policy that lists the hash of the page's inline script, and the usual security headers. The Atomm build gets none, since Atomm serves it. The Worker refuses to deploy a `dist` without it.
 - `npm run verify:atomm` checks a build (SDK script exactly once, no root-relative or local URLs, the export slot); `npm run package:atomm` builds, verifies with the API origin required, and zips.
 - Exported SVG follows the [colour spec](https://dev.atomm.com/docs/export/svg-color-spec): a red stroke `#FE0002` is a cut, a blue stroke `#2366FF` a score, a blue fill `#2366FF` an engraving. The colour is on every leaf shape because importers may flatten groups, and no other colour appears: the platform files anything else, black included, under "Other vector" with no process assigned.
 - `atomm/review-readiness.md` lists what is met, what blocks submission and what has not been checked.
@@ -160,7 +175,8 @@ Known gaps in what is built:
 - The translations have not been reviewed by native speakers, and the README inside a download is English only.
 - Real holes were checked by building five real courses (Old Course, Pebble Beach, both Torrey Pines courses, Treasure Hills) at five sizes on four shapes, 1760 ornaments, with one frame plate and no warning in any. That is five courses, not a guarantee: the fixture-free test in `compose/hole.test.ts` covers the cases they exposed. A stranded speck of frame under 9 mm² is dropped by the planner without a warning.
 - Sheet packing is by rows. Round ornaments waste the corners; a nesting solver would fit more per sheet.
-- OpenStreetMap multipolygons are read by their closed outer rings only. Holes that share a fairway (as on links courses) get the fairway on one of them.
+- Bunkers and water still go to the single nearest hole by their centre; a long lake or a shared hazard has the weakness that greens and fairways no longer have.
+- At 90 mm about a third of mapped hazards are not cut (260 pieces from 409 mapped, across five real courses): too small at that scale, or under the green or the spine. Nothing tells the person which.
 
 Not built yet, in order of what blocks an Atomm submission:
 

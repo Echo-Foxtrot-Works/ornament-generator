@@ -7,7 +7,7 @@ import { proceduralCourse } from "./source/procedural.ts";
 
 export type { CourseModel, HoleModel } from "./model.ts";
 export { proceduralCourse, proceduralHole } from "./source/procedural.ts";
-export { NO_HOLES_MESSAGE, OSM_ATTRIBUTION, parseOsmCourse } from "./source/osm.ts";
+export { HOLES_LEFT_OUT_MESSAGE, NO_HOLES_MESSAGE, OSM_ATTRIBUTION, parseOsmCourse } from "./source/osm.ts";
 export { GOLF_SOURCES } from "./locales/index.ts";
 export { composeHole, type ComposeOptions } from "./compose/hole.ts";
 export { fitHole, MINIMUM_RADIUS_MM, type FittedHole } from "./compose/fit.ts";

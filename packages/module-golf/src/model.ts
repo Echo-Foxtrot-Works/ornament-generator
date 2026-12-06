@@ -24,4 +24,10 @@ export interface CourseModel {
   holes: HoleModel[];
   /** Credit line that must travel with exports, e.g. the OpenStreetMap notice. */
   attribution?: string;
+  /**
+   * Something the person should know about how the course was read, in
+   * English: for instance that a club with more holes than a set holds was
+   * cut short. Unset when there is nothing to say.
+   */
+  notice?: string;
 }

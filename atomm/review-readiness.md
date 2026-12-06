@@ -4,18 +4,20 @@ Checked against the self-check in Atomm's [design.md](https://dev.atomm.com/desi
 
 ## Blocking
 
-An audit against design.md on 2026-12-06 found rules this studio does not meet. None is fixed yet:
+Nothing known to break a stated rule. That is weaker than "ready": see "Not yet checked".
 
-- Some controls are off the size rules: search results can be 48 px tall, and one input, one select and the search box are wider than the standard 92 and 110 px.
-- A course load takes seconds and shows no stage, number or Cancel in the preview.
-- Zoom has no wheel or pinch, the readout opens no menu, and the icon buttons have no tooltips.
-- Number fields do not support drag or Shift and Alt stepping.
-- The Export view draws a fifth overlay on the canvas (the file facts), and the parameters header holds a summary where the template has the unit toggle.
-- Messages do not use the platform's alert pattern (tint, icon, red for errors).
-- The Tips dialog nests two scrolling areas.
-- The hole list is marked up as a listbox but has 36 tab stops and no arrow keys.
+An audit against design.md on 2026-12-06 found eight rules the studio did not meet. All were then addressed, and each was exercised in a browser at 1360 x 820 unless noted:
 
-Earlier versions of this page said "nothing known" here and marked several rows below as met on thin evidence. Rows below have not all been re-examined.
+| Rule | What was done |
+| --- | --- |
+| Control heights and widths | Search results are 32 px rows; the caption input is the standard 92 px and scrolls its own text; the palette select is 110 px. The search box uses the template's prompt field, which is taller than a search needs. |
+| A computing state with a stage, a number and Cancel | A course load shows the template's progress block over the canvas with elapsed seconds and Cancel. Cancel, and a failed load, put the settings back to the course on screen; a failure offers Retry. |
+| Zoom by wheel and pinch, a menu on the readout, tooltips | Wheel zoom and the 50 to 400% menu were exercised. Pinch was not: no touch device. |
+| Drag and Shift/Alt stepping on number fields | Keyboard stepping was exercised. Dragging with a real pointer was not. |
+| Four canvas overlays and nothing else; unit toggle in the header | Export facts, the file list, the piece summary and the data credit are in rail cards. The header has a mm / inch toggle that changes display only. |
+| Alert pattern | Errors red, warnings orange, each with an icon. |
+| Tips: no nested scrolling | Removed. Focus stays on a control at every step. |
+| The hole list as a listbox | One tab stop, arrow keys, Home and End. Not tried with a screen reader. |
 
 ## Met, and how it was checked
 
@@ -30,7 +32,7 @@ Earlier versions of this page said "nothing known" here and marked several rows 
 | Export files are 1:1 in mm with a mm viewBox | `ornamentSvg` and `materialSheets`; unit tests. |
 | Processing colours follow the export colour spec | Red stroke `#FE0002` cuts, blue stroke `#2366FF` scores, blue fill `#2366FF` engraves, on every leaf shape. A unit test fails if any other colour appears in an export. Until 2026-12-06 fills were black, which the spec files under "Other vector"; a review against the spec caught it. |
 | Exported text needs no font | Captions are letter outlines (Lora, OFL), added as engraved fills. A unit test fails if `<text>` or `font-family` appears in an export; checked on a real export in a browser too. Latin scripts only: other characters are left out with a warning. |
-| Every user-visible string in all 18 platform languages | 99 studio strings and 22 golf-module strings, each in 18 languages. Tests fail on a missing message, a changed placeholder or English left in place. With the pseudo-language on, a scan of the 2D, 3D and Export views and the Tips found no interface text that bypassed the catalogue. **The translations are machine-written and unreviewed.** The engraved caption, file names and the README in a download stay English. |
+| Every user-visible string in all 18 platform languages | 117 studio strings and 23 golf-module strings, each in 18 languages. Tests fail on a missing message, a changed placeholder or English left in place. With the pseudo-language on, a scan of the 2D, 3D and Export views and the Tips found no interface text that bypassed the catalogue. **The translations are machine-written and unreviewed.** The engraved caption, file names and the README in a download stay English. |
 | Language follows the platform | `atomm.app.getLocale()` is read before the studio renders. SDK 1.2.0 loaded outside the platform has no `app`, so this path is covered by unit tests of the locale mapping only, not seen running inside Atomm. |
 | Right-to-left | None of the 18 languages is right-to-left, and the platform does not set `dir`. The stylesheets use logical properties; mirrored layout has not been looked at. |
 | Real courses load | Layouts come from Overpass, with OpenStreetMap's own API as a fallback and a shared 90-day store. Checked live on 2026-12-06 with every Overpass server down: a course never loaded before took 3 to 9 s, a repeat 0.25 s. Search is restricted to golf courses. Some courses have no hole-by-hole layout in OpenStreetMap; the studio says so. |
@@ -42,7 +44,7 @@ Earlier versions of this page said "nothing known" here and marked several rows 
 
 ## Not yet checked
 
-- Below 960 px, where the regions stack. The platform's rules for it are in the stylesheet; the studio's additions have one rule for it and it has not been looked at.
+- Below 960 px the regions stack with the canvas first and export pinned to the bottom, with no sideways scroll: looked at once at 800 px wide, in English. Not looked at on a phone, or in a long language.
 - Keyboard-only use end to end, and a screen reader.
 - The colour-contrast of the preview palettes (they are not interface colours, but the captions are drawn in them).
 - The platform's grouping spec in full ([svg-group-spec](https://dev.atomm.com/docs/export/svg-group-spec)): the one-group-per-part rule is met, the rest of the document has not been read against the output.

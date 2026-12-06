@@ -9,6 +9,8 @@
     reset: '<path d="M3 8a5 5 0 1 0 1.5-3.6M3 3v3h3"/>',
     close: '<path d="m4 4 8 8M12 4l-8 8"/>',
     tips: '<path d="M7.5 15.5h5M8.5 17.8h3M10 2.2a5 5 0 0 1 3 9c-.6.5-.9 1.1-.9 1.8H7.9c0-.7-.3-1.3-.9-1.8a5 5 0 0 1 3-9Z"/>',
+    error: '<circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11h.01"/>',
+    warning: '<path d="M8 2.5 14 13H2L8 2.5Z"/><path d="M8 6.5v3M8 11h.01"/>',
     info: '<circle cx="10" cy="10" r="7.5"/><path d="M10 9.2v4.6M10 6.6h.01"/>',
   } as const;
   export type IconName = keyof typeof PATHS;

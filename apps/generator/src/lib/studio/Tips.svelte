@@ -19,8 +19,16 @@
   ] as const;
 
   let dialog: HTMLDialogElement;
+  let forward: HTMLButtonElement;
   let index = $state(0);
   const tip = $derived(TIPS[index]!);
+  const last = $derived(index === TIPS.length - 1);
+
+  function back() {
+    index -= 1;
+    // Back is about to be disabled under the keyboard: a disabled button drops focus out of the dialog.
+    if (index === 0) forward.focus();
+  }
 
   export function open(): void {
     index = 0;
@@ -34,30 +42,26 @@
     <span class="sr-only" aria-live="polite">{t("tips.step", { step: index + 1, count: TIPS.length, title: t(`tips.${tip.id}.title`) })}</span>
     <button type="button" class="btn-icon btn-icon-sm" aria-label={t("tips.close")} onclick={() => dialog.close()}><Icon name="close" /></button>
   </div>
-  <div class="tips-scroll">
-    <div class="dialog-media" aria-hidden="true">
-      {#if tip.picture === "ornament" && plan}
-        <OrnamentPreview {plan} {palette} label="" />
-      {:else if tip.picture === "sheet" && cutSheet}
-        <img src={cutSheet} alt="" />
-      {/if}
-    </div>
-    <div class="dialog-body">
-      <div class="tip-slide">
-        <h3>{t(`tips.${tip.id}.title`)}</h3>
-        <p>{t(`tips.${tip.id}.body1`)}</p>
-        <p>{t(`tips.${tip.id}.body2`)}</p>
-      </div>
+  <!-- As in the template: header, picture and footer stay put, and the body is the one area that scrolls. -->
+  <div class="dialog-media" aria-hidden="true">
+    {#if tip.picture === "ornament" && plan}
+      <OrnamentPreview {plan} {palette} label="" />
+    {:else if tip.picture === "sheet" && cutSheet}
+      <img src={cutSheet} alt="" />
+    {/if}
+  </div>
+  <div class="dialog-body">
+    <div class="tip-slide">
+      <h3>{t(`tips.${tip.id}.title`)}</h3>
+      <p>{t(`tips.${tip.id}.body1`)}</p>
+      <p>{t(`tips.${tip.id}.body2`)}</p>
     </div>
   </div>
   <div class="dialog-footer">
     <div class="dots" aria-hidden="true">{#each TIPS as entry, dot (entry.id)}<i aria-current={dot === index ? "true" : undefined}></i>{/each}</div>
     <span class="spacer" aria-hidden="true"></span>
-    <button type="button" class="btn btn-secondary" disabled={index === 0} onclick={() => (index -= 1)}>{t("tips.back")}</button>
-    {#if index < TIPS.length - 1}
-      <button type="button" class="btn btn-primary" onclick={() => (index += 1)}>{t("tips.next")}</button>
-    {:else}
-      <button type="button" class="btn btn-primary" onclick={() => dialog.close()}>{t("tips.done")}</button>
-    {/if}
+    <button type="button" class="btn btn-secondary" disabled={index === 0} onclick={back}>{t("tips.back")}</button>
+    <!-- One button whose label changes, so the focus it holds survives the last step. -->
+    <button bind:this={forward} type="button" class="btn btn-primary" onclick={() => (last ? dialog.close() : (index += 1))}>{t(last ? "tips.done" : "tips.next")}</button>
   </div>
 </dialog>

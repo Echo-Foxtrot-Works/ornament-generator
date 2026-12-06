@@ -13,6 +13,12 @@ describe("project config", () => {
     expect(parsed.params).toEqual({ ok: 1 });
   });
 
+  it("reads a number written as text, and still falls back on what is not a number or a known shape", () => {
+    const parsed = parseProjectConfig({ version: 1, moduleId: "golf", frame: { shape: "hexagon", sizeMm: "120", thicknessMm: " 4.5 ", kerfMm: "0.2mm" } });
+    expect(parsed.frame).toEqual({ shape: "hexagon", sizeMm: 120, thicknessMm: 4.5, kerfMm: DEFAULT_FRAME.kerfMm });
+    expect(parseProjectConfig({ version: 1, moduleId: "golf", frame: { shape: "Hexagon", sizeMm: "", thicknessMm: "900", kerfMm: true } }).frame).toEqual({ ...DEFAULT_FRAME, thicknessMm: 6 });
+  });
+
   it("refuses versions and shapes it cannot interpret", () => {
     expect(() => parseProjectConfig({ version: 2, moduleId: "golf" })).toThrow(/Unsupported project version: 2/);
     expect(() => parseProjectConfig({ version: 1 })).toThrow(/no moduleId/);

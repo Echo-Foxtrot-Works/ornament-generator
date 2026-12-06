@@ -88,6 +88,9 @@ export function createScene(host: HTMLElement): Scene3D {
   controls.enablePan = false;
   const render = () => renderer.render(scene, camera);
   controls.addEventListener("change", render);
+  // The browser may take the context away (a sleeping tab, too many contexts) and hand it back.
+  // three.js rebuilds its state then; with no render loop, the picture has to be asked for.
+  renderer.domElement.addEventListener("webglcontextrestored", render);
 
   const resize = new ResizeObserver(() => {
     const { clientWidth, clientHeight } = host;
@@ -99,7 +102,10 @@ export function createScene(host: HTMLElement): Scene3D {
   });
   resize.observe(host);
 
-  let fitted = false;
+  /** How large the ornament was, and how far the camera stood, when it was last framed. */
+  let framed: { span: number; distance: number } | undefined;
+  /** A change in size beyond this is reframed; below it, a nudge to the width must not move the camera. */
+  const REFRAME_RATIO = 0.05;
   const clear = () => {
     stack.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
@@ -111,20 +117,35 @@ export function createScene(host: HTMLElement): Scene3D {
     stack.clear();
   };
 
-  const fit = () => {
+  const measure = () => {
     const box = new THREE.Box3().setFromObject(stack);
-    if (box.isEmpty()) return;
-    const centre = box.getCenter(new THREE.Vector3());
+    if (box.isEmpty()) return undefined;
     const size = box.getSize(new THREE.Vector3());
     const distance = (Math.max(size.x / camera.aspect, size.y) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)))) * 1.25;
-    controls.target.copy(centre);
-    // A little off-axis, so the layers' edges show.
-    camera.position.copy(centre).add(new THREE.Vector3(0.38, -0.22, 1).normalize().multiplyScalar(distance));
-    controls.minDistance = distance * 0.3;
-    controls.maxDistance = distance * 3;
+    return { centre: box.getCenter(new THREE.Vector3()), span: Math.max(size.x, size.y), distance };
+  };
+
+  /**
+   * Frames the whole ornament. From the front, a little off-axis so the layers'
+   * edges show; or, with `keepView`, from the angle the person has chosen and
+   * as close, in proportion, as they had come.
+   */
+  const frame = (keepView: boolean) => {
+    const now = measure();
+    if (!now) return;
+    const offset =
+      keepView && framed
+        ? camera.position.clone().sub(controls.target).multiplyScalar(now.distance / framed.distance)
+        : new THREE.Vector3(0.38, -0.22, 1).normalize().multiplyScalar(now.distance);
+    controls.target.copy(now.centre);
+    camera.position.copy(now.centre).add(offset);
+    controls.minDistance = now.distance * 0.3;
+    controls.maxDistance = now.distance * 3;
+    framed = { span: now.span, distance: now.distance };
     controls.update();
     render();
   };
+  const fit = () => frame(false);
 
   return {
     show(plan, palette, thicknessMm) {
@@ -144,11 +165,12 @@ export function createScene(host: HTMLElement): Scene3D {
           stack.add(marks);
         }
       }
-      // The camera is framed once; later edits keep the angle the person chose.
-      if (!fitted) {
-        fitted = true;
-        fit();
-      } else render();
+      // The camera is framed once; later edits keep the angle the person chose,
+      // and only an ornament that has grown or shrunk materially moves the camera in or out.
+      const span = measure()?.span;
+      if (!framed) fit();
+      else if (span !== undefined && Math.abs(span - framed.span) > framed.span * REFRAME_RATIO) frame(true);
+      else render();
     },
     fit,
     zoom(factor) {
@@ -161,7 +183,11 @@ export function createScene(host: HTMLElement): Scene3D {
     dispose() {
       resize.disconnect();
       controls.dispose();
+      renderer.domElement.removeEventListener("webglcontextrestored", render);
       clear();
+      // Browsers cap the number of live WebGL contexts and free a dropped one only when
+      // they collect it; opening and closing this view would otherwise use them up.
+      renderer.forceContextLoss();
       renderer.dispose();
       renderer.domElement.remove();
     },

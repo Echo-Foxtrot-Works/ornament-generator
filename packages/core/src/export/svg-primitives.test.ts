@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { escapeXml, formatNumber, pathData, safeName } from "./svg-primitives.ts";
+import { escapeXml, formatNumber, pathData, safeName, uniqueNames } from "./svg-primitives.ts";
 
 describe("svg primitives", () => {
   it("formats millimetres to a micron without noise", () => {
@@ -19,5 +19,20 @@ describe("svg primitives", () => {
     expect(safeName("St Andrews – Old Course")).toBe("st-andrews-old-course");
     expect(safeName("Château d'Évian")).toBe("chateau-d-evian");
     expect(safeName("???")).toBe("ornament");
+  });
+
+  it("drops characters XML does not allow, which no escape can carry", () => {
+    // A NUL, a vertical tab, an escape, half a surrogate pair and U+FFFF, around text that must survive.
+    expect(escapeXml("Pine\u0000 Hol\u000Blow\u001B \uD83C&\uFFFF Oak")).toBe("Pine Hollow &amp; Oak");
+    // Tab, line feed and carriage return are allowed, and so is a whole pair.
+    expect(escapeXml("a\tb\nc\rd \u{1F3CC}")).toBe("a\tb\nc\rd \u{1F3CC}");
+    expect(escapeXml("\uDFCC\uD83C")).toBe("");
+  });
+
+  it("hands out each name once", () => {
+    const names = uniqueNames();
+    expect(["sand", "sand", "sand-2", "sand", "water"].map(names)).toEqual(["sand", "sand-2", "sand-2-2", "sand-3", "water"]);
+    // A second allocator starts afresh: the result depends only on the order of asking.
+    expect(uniqueNames()("sand")).toBe("sand");
   });
 });

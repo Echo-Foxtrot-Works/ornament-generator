@@ -71,7 +71,7 @@ const MAX_SEARCH_BYTES = 2_000_000;
 /** In square degrees. The largest resorts are a few thousandths; this only stops a mis-tagged giant. */
 const MAX_COURSE_AREA = 0.02;
 // Bump when the shape of a cached body changes.
-const CACHE_VERSION = "v3";
+const CACHE_VERSION = "v4";
 
 class HttpError extends Error {
   /**
@@ -87,8 +87,16 @@ class HttpError extends Error {
 
 const BUSY = "The map data service is busy. Please try again in a minute.";
 
+/**
+ * On every JSON answer. The static site gets the same two from its `_headers`
+ * file (scripts/write-static-headers.mjs), which does not apply to what this
+ * code returns. No-sniff stops a browser treating course data as anything but
+ * JSON; the referrer policy matches the site's.
+ */
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "x-content-type-options": "nosniff", "referrer-policy": "strict-origin-when-cross-origin" };
+
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
+  return new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, ...headers } });
 }
 
 function allowedOrigin(request: Request, env: Env): string | undefined {
@@ -99,7 +107,10 @@ function allowedOrigin(request: Request, env: Env): string | undefined {
   let host: string;
   try {
     const url = new URL(origin);
-    if (url.protocol !== "https:") return undefined;
+    // https on its default port only: a suffix names a site's public hosts, not whatever else
+    // listens on them. The header must also be exactly an origin, as a browser sends it, so
+    // nothing with a path, credentials or a spelled-out ":443" slips past the host test.
+    if (url.protocol !== "https:" || url.port !== "" || url.origin !== origin) return undefined;
     host = url.hostname;
   } catch {
     return undefined;
@@ -218,7 +229,9 @@ type CourseData = { elements: unknown[] };
 async function fromOverpass(deps: Deps, env: Env, endpoint: string, type: "way" | "relation", id: string, cancel: AbortSignal): Promise<CourseData> {
   // The element only if it is a golf course, then everything tagged golf=* inside it, with geometry.
   // The tag test is in the query, so an id that is a country or a forest costs the server a lookup, not a search of its area.
-  const query = `[out:json][timeout:25];${type}(${id})[leisure=golf_course]->.course;.course out tags center;.course map_to_area->.a;nwr(area.a)[golf];out tags geom;`;
+  // `out geom`, not `out tags geom`: the shorter form leaves a relation's members out, and with them the
+  // outline of every fairway, green or bunker mapped as a multipolygon. Links courses map most fairways that way.
+  const query = `[out:json][timeout:25];${type}(${id})[leisure=golf_course]->.course;.course out tags center;.course map_to_area->.a;nwr(area.a)[golf];out geom;`;
   const response = await upstream(deps, env, endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `data=${encodeURIComponent(query)}` }, OVERPASS_TIMEOUT_MS, cancel);
   // Overpass reports overload or a broken database as an HTML or XML page, sometimes with a 200 status.
   const parsed = parseJson(await readCapped(response, MAX_COURSE_BYTES, new HttpError(502, TOO_LARGE, undefined, true))) as { elements?: unknown; remark?: unknown };
@@ -364,8 +377,6 @@ function coursePolicy(fetched: { data: CourseData; source: "overpass" | "osm" })
   return { value: fetched.data, edgeTtl: COURSE_TTL_S, storeTtl: fetched.source === "overpass" ? COURSE_STORE_TTL_S : FALLBACK_STORE_TTL_S };
 }
 
-const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
-
 /** An answer, and how long each cache may keep it. Without `storeTtl` it stays out of the shared store. */
 interface Kept {
   value: unknown;
@@ -377,12 +388,31 @@ interface Kept {
 const FAILURE_HEADER = "x-course-api-failure";
 
 /**
+ * Work under way in this isolate, by cache key. Two people opening the same
+ * uncached course at the same moment would otherwise each send the map
+ * services the full round of calls: the caches only help the second once the
+ * first has finished. The promise carries the body as text, because a
+ * `Response` can be read once and every caller needs its own.
+ */
+const inFlight = new Map<string, { started: number; work: Promise<string> }>();
+/**
+ * How long an entry may be joined. The work belongs to the request that
+ * started it, and the runtime may drop that request (its client went away)
+ * without the promise ever settling. Past this age a newcomer starts over
+ * instead of waiting on it, so one abandoned request cannot block a course
+ * for the life of the isolate.
+ */
+const IN_FLIGHT_MAX_AGE_MS = 30_000;
+
+/**
  * Serves `load()` from a cache when it can. The edge cache is tried first: it
  * is fastest, but each Cloudflare location has its own. With `shared` the
  * store every location shares is tried next. A fresh answer is written to
  * each for as long as `load` says. With `rememberFailures`, "no such course"
  * and "the services are down" are kept at the edge too, briefly, so that a
  * request which costs several upstream calls cannot be repeated at will.
+ * Requests that miss the edge cache while the same key is being fetched wait
+ * for that fetch and share its answer or its failure.
  */
 async function cached(deps: Deps, key: string, load: () => Promise<Kept>, options: { shared?: boolean; rememberFailures?: boolean } = {}): Promise<Response> {
   const cacheKey = `https://course-api.cache/${CACHE_VERSION}/${key}`;
@@ -402,24 +432,40 @@ async function cached(deps: Deps, key: string, load: () => Promise<Kept>, option
   };
   const toEdge = (body: string, ttl: number, extra: Record<string, string> = {}) => later(deps.cache?.put(cacheKey, new Response(body, { headers: { ...JSON_HEADERS, ...extra, "cache-control": `public, max-age=${ttl}` } })));
 
-  const kept = options.shared ? await deps.store?.get(storeKey).catch(() => null) : null;
-  if (kept) {
-    await toEdge(kept, COURSE_TTL_S);
-    return new Response(kept, { headers: JSON_HEADERS });
-  }
-  let fresh: Kept;
-  try {
-    fresh = await load();
-  } catch (error) {
-    if (options.rememberFailures && error instanceof HttpError) {
-      const ttl = error.final && error.status === 404 ? NOT_FOUND_TTL_S : error.status === 503 ? BUSY_TTL_S : 0;
-      if (ttl) await toEdge(JSON.stringify({ error: error.message }), ttl, { [FAILURE_HEADER]: String(error.status) });
+  const fill = async (): Promise<string> => {
+    const kept = options.shared ? await deps.store?.get(storeKey).catch(() => null) : null;
+    if (kept) {
+      await toEdge(kept, COURSE_TTL_S);
+      return kept;
     }
-    throw error;
+    let fresh: Kept;
+    try {
+      fresh = await load();
+    } catch (error) {
+      if (options.rememberFailures && error instanceof HttpError) {
+        const ttl = error.final && error.status === 404 ? NOT_FOUND_TTL_S : error.status === 503 ? BUSY_TTL_S : 0;
+        if (ttl) await toEdge(JSON.stringify({ error: error.message }), ttl, { [FAILURE_HEADER]: String(error.status) });
+      }
+      throw error;
+    }
+    const body = JSON.stringify(fresh.value);
+    await Promise.all([toEdge(body, fresh.edgeTtl), options.shared && fresh.storeTtl ? later(deps.store?.put(storeKey, body, fresh.storeTtl)) : undefined]);
+    return body;
+  };
+
+  let pending = inFlight.get(cacheKey);
+  if (!pending || Date.now() - pending.started > IN_FLIGHT_MAX_AGE_MS) {
+    const entry = { started: Date.now(), work: fill() };
+    pending = entry;
+    inFlight.set(cacheKey, entry);
+    // Removed when it settles, unless a newer attempt has taken the place of one that outstayed its welcome.
+    const done = entry.work.catch(() => undefined).finally(() => {
+      if (inFlight.get(cacheKey) === entry) inFlight.delete(cacheKey);
+    });
+    // Others may be waiting on this by now: let it finish even if the caller who started it has gone.
+    deps.defer?.(done);
   }
-  const body = JSON.stringify(fresh.value);
-  await Promise.all([toEdge(body, fresh.edgeTtl), options.shared && fresh.storeTtl ? later(deps.store?.put(storeKey, body, fresh.storeTtl)) : undefined]);
-  return new Response(body, { headers: JSON_HEADERS });
+  return new Response(await pending.work, { headers: JSON_HEADERS });
 }
 
 /** The key one client is limited under. An IPv6 customer holds a whole /64, so the limit goes on that, not on one address of it. */
@@ -454,6 +500,8 @@ async function route(request: Request, env: Env, deps: Deps): Promise<Response> 
 
   const headers = new Headers(response.headers);
   headers.set("cache-control", `public, max-age=${BROWSER_TTL_S}`);
+  // Set here as well as where the body is made: an entry cached before these headers existed lacks them.
+  for (const [name, value] of Object.entries(JSON_HEADERS)) headers.set(name, value);
   return new Response(response.body, { status: 200, headers });
 }
 

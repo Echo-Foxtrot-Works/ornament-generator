@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "svelte-kit sync && vite",
-    "build": "svelte-kit sync && vite build",
+    "build": "svelte-kit sync && vite build && node ../../scripts/write-static-headers.mjs",
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "preview": "vite preview",
     "test": "svelte-kit sync && vitest run"

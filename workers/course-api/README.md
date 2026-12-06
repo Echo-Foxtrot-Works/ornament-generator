@@ -2,24 +2,42 @@
 
 A Cloudflare Worker that finds golf courses and returns their OpenStreetMap layout. The studio calls it; the browser never talks to the map services directly.
 
-| Route | Returns | Cached at the edge |
+| Route | Returns | Kept |
 | --- | --- | --- |
-| `GET /v1/courses/search?q=<name>` | `{ results: [{ id, name, detail }] }`, golf courses only, `id` is `way/<n>` or `relation/<n>` | 1 day |
-| `GET /v1/courses/way/<n>` and `/relation/<n>` | `{ elements: [...] }`: the course, then its `golf=*` features with geometry, in Overpass's shape | 7 days at the edge, 90 days in the shared store |
+| `GET /v1/courses/search?q=<name>` | `{ results: [{ id, name, detail }] }`, golf courses only, `id` is `way/<n>` or `relation/<n>`. `q` is 3 to 80 characters | 1 day in the edge cache |
+| `GET /v1/courses/way/<n>` and `/relation/<n>` | `{ elements: [...] }`: the course, then its `golf=*` features with geometry, in Overpass's shape | 7 days in the edge cache; 90 days in the shared store, or 7 when it came from the fallback |
 | `GET /health` | `{ ok: true }` | no |
 
-Errors are `{ error: "<message for the person>" }` with a 4xx or 5xx status, and are never cached.
+`<n>` is 1 to 12 digits with no leading zero: `42` and `042` would be one course under two cache entries, so `042` is a 404. Under `/v1` only `GET` is served (and `OPTIONS` for preflights).
+
+A successful answer tells the browser to keep it for 1 hour (`cache-control: public, max-age=3600`), whichever cache it came from. Errors are `{ error: "<message for the person>" }` with a 4xx or 5xx status and `cache-control: no-store`.
+
+Every JSON answer carries `x-content-type-options: nosniff` and `referrer-policy: strict-origin-when-cross-origin`.
 
 It does not interpret the layout. `packages/module-golf/src/source/osm.ts` turns the elements into holes, so a parser fix needs no cache flush here.
 
 ## Where the data comes from
 
 - **Search:** [Nominatim](https://nominatim.org), asked for golf courses only (`[leisure=golf_course] <what was typed>`), which matches on the course's name and on where it is. A plain search is the fallback. Its [usage policy](https://operations.osmfoundation.org/policies/nominatim/) allows at most one request a second, forbids autocomplete, and requires an identifying User-Agent. The studio searches only when the person presses Search, and the cache absorbs repeats.
-- **Layout, first choice:** [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API), which can return exactly a course's golf features. The public servers are often overloaded or broken, one at a time or all together, so every server in `OVERPASS_URLS` is asked at once and the first usable answer wins. None is waited on for more than 6 seconds.
-- **Layout, fallback:** [OpenStreetMap's own API](https://wiki.openstreetmap.org/wiki/API_v0.6), when no Overpass server answers. It is dependable but cannot filter: the Worker fetches the course's outline, then everything mapped in its bounding box (several megabytes for a course in a town), and keeps the golf features that lie inside the outline. The box usually holds neighbouring courses' holes too. This API is meant for editors, which is why it comes second.
-- **Kept:** a fetched course goes into Workers KV (`COURSES`) for 90 days, shared by every Cloudflare location. A course is fetched from the map services once, however many people open it; after that it loads in a fraction of a second even with every map service down.
+- **Layout, first choice:** [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API), which can return exactly a course's golf features. The public servers are often overloaded or broken, one at a time or all together, so every server in `OVERPASS_URLS` is asked at once and the first usable answer wins; the others are cancelled. None is waited on for more than 6 seconds. The query itself tests that the id is a golf course (`way(<n>)[leisure=golf_course]`), so an id that is a forest or a country costs the server a lookup, not a search of its area. An answer that is not JSON, that carries a remark about running out of time or memory, or that is empty is not trusted: an empty one may be a mirror that has not caught up, so the fallback decides.
+- **Layout, fallback:** [OpenStreetMap's own API](https://wiki.openstreetmap.org/wiki/API_v0.6), when no Overpass server gives a usable answer. It is dependable but cannot filter. The Worker fetches the element alone and stops with a 404 unless it is tagged `leisure=golf_course`; then its outline; then everything mapped in the outline's bounding box (several megabytes for a course in a town), and keeps the golf features that lie inside the outline. The box usually holds neighbouring courses' holes too. This API is meant for editors, which is why it comes second.
+- **Kept:** a fetched course goes into Workers KV (`COURSES`), shared by every Cloudflare location: for 90 days when Overpass supplied it, for 7 when the fallback did. Each location's edge cache keeps it for 7 days. A request that finds the course in either makes no call to the map services. A course with nothing mapped inside it stays out of the shared store and is kept at the edge for 1 hour only: it may not be mapped yet, or the answer may have been cut short.
 
 All of these are free services run by volunteers. If the studio becomes popular, build the course data from an OpenStreetMap extract instead of leaning on them harder.
+
+## What keeps load off the map services
+
+An anonymous caller must not be able to use this Worker to load volunteer-run servers. Besides the caches:
+
+- **Narrow requests.** Only the routes above; anything else is a 404 before any call goes out.
+- **Capped reads.** A map service's answer is read as a stream and abandoned once it passes a limit, rather than buffered: 2 MB for a search, 6 MB for a course from Overpass, 25 MB for an area from the OpenStreetMap API. A course whose bounding box is over 0.02 square degrees is refused before its area is fetched.
+- **Remembered failures.** For a course, "no golf course with that id" is kept in the edge cache for 1 day and "the map services are busy" (503) for 60 seconds, and replayed from there. Neither goes into the shared store. Search failures are not remembered.
+- **One fetch for simultaneous requests.** Requests for the same uncached course or search that overlap in one Worker isolate share one round of upstream calls and its answer or failure. This holds within an isolate only; two isolates or two locations each fetch once. A request does not join work that started more than 30 seconds earlier.
+- **A rate limit.** `REQUEST_LIMITER` in `wrangler.jsonc` allows 60 requests a minute per client and Cloudflare location, on everything but `/health`. The client is its IPv4 address, or the /64 of its IPv6 address, since an IPv6 customer holds a whole /64.
+
+## Who may call it from a page
+
+The studio on the public site is same-origin and needs nothing. Another site's page gets `access-control-allow-origin` when its `Origin` is listed exactly in `ALLOWED_ORIGINS`, or is an `https` origin on the default port whose host ends with an entry of `ALLOWED_ORIGIN_SUFFIXES`. With `.atomm.com` that means `https://studio.atomm.com` and `https://a.b.atomm.com`, but not `http://`, not `https://studio.atomm.com:8443`, and not the bare `https://atomm.com`.
 
 What search finds is what OpenStreetMap calls the course, which is not always what golfers call it (on the day this was written, Pebble Beach Golf Links was named "Us open" there).
 
@@ -40,10 +58,23 @@ Live at **https://ornaments.echofoxtrot.works** since 2026-12-06: one Worker, `o
 npm run deploy    # from the repo root: builds the public site, then `wrangler deploy`
 ```
 
+### Security headers on the static files
+
+The Worker's code only sees `/health` and `/v1/*`; every other path is a static file served by the assets binding, which reads a `_headers` file from the directory it serves. The generator's build ends by running `scripts/write-static-headers.mjs`, which writes `apps/generator/dist/_headers`:
+
+- for every path: `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` and `Strict-Transport-Security`;
+- for `/_app/immutable/*`, whose file names contain a hash of their contents: `Cache-Control: public, max-age=31536000, immutable`.
+
+The policy allows scripts from the site's own origin plus the inline script SvelteKit starts the app from, by the SHA-256 hash of its text. That text changes with every build, which is why the file is generated and not checked in. Styles may be inline (Svelte sets `style` attributes at run time), images may be `data:` or `blob:`, connections go to the same origin only, and the site may not be framed.
+
+The Atomm build (`VITE_SITE_ENV=atomm`) gets no `_headers`: Atomm serves that package, and the policy would block the platform's SDK script. `npm run verify:atomm` fails if one is there. In the other direction, `npm run deploy -w @ornaments/course-api` first runs `write-static-headers.mjs --check` and stops unless `dist` has a `_headers` that covers the inline scripts of the pages in it, so an Atomm build left in `dist` is not published.
+
+`npm run test:scripts` tests the hashing. The built site was loaded in a browser from a local server sending these headers, and the 2D, 3D and export views showed no policy violations. How Cloudflare applies the file to the live site has not been observed: check the response headers after the next deploy.
+
 - The custom domain is declared in `wrangler.jsonc` (`routes`, `custom_domain: true`); Cloudflare creates the DNS record and certificate on deploy.
 - `UPSTREAM_USER_AGENT` names the site, as both map services ask.
 - `workers.dev` and preview URLs are off.
-- The Atomm package is a separate build that calls this origin: `VITE_COURSE_API_URL=https://ornaments.echofoxtrot.works npm run package:atomm`. `https://www.atomm.com` and `*.atomm.com` are in the CORS allow-list.
+- The Atomm package is a separate build that calls this origin: `VITE_COURSE_API_URL=https://ornaments.echofoxtrot.works npm run package:atomm`. `https://www.atomm.com` and `https://*.atomm.com` are in the CORS allow-list (see above).
 
 Deploys are run by hand from a checkout. CI does not deploy.
 

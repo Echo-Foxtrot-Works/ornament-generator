@@ -14,6 +14,7 @@
   "Hole {number}": "Trou {number}",
   "OpenStreetMap has no hole-by-hole layout for this course yet. Try another course, or use an invented one.": "OpenStreetMap n’a pas encore le tracé trou par trou de ce parcours. Essayez un autre parcours ou utilisez-en un imaginaire.",
   "That is not a course this studio can load.": "Ce studio ne peut pas charger ce parcours.",
+  "This club has {count} holes mapped; the first {shown} are shown.": "Ce club compte {count} trous cartographiés ; les {shown} premiers sont affichés.",
   "Course layout © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).": "Tracé du parcours © les contributeurs d’OpenStreetMap, disponible sous licence Open Database License (openstreetmap.org/copyright).",
   "Caption band": "Bandeau de légende",
   "Fairway": "Fairway",

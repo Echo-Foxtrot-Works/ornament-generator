@@ -7,19 +7,21 @@
   height: 100dvh;
 
   /* ── Lead rail: course search and the set ── */
-  .lookup-chosen, .lookup-note { margin: 0; color: var(--color-text-secondary); }
+  .lookup-chosen, .lookup-note, .rail-credit { margin: 0; color: var(--color-text-secondary); }
   .lookup-chosen strong { color: var(--color-text-primary); font: var(--font-12-medium); }
-  .lookup-row { display: flex; gap: var(--space-100); }
-  .lookup-row .input { flex: 1; width: auto; min-width: 0; }
+  .rail-credit { font: var(--font-11-regular); }
+  /* The query sits in the platform's prompt box, the one full-width text entry a lead rail has. */
+  .lookup-query textarea { width: 100%; }
+  /* A white button's busy mark needs a colour that shows on white; the platform's is drawn for the dark primary. */
+  .btn-secondary[aria-busy="true"]::after { color: var(--color-text-secondary); }
+  /* Results are rows of the platform's option height: name first, what tells two apart after it, one line. */
   .lookup-results { display: flex; flex-direction: column; gap: var(--space-50); margin: 0; padding: 0; list-style: none; }
-  .lookup-results button {
-    display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: var(--control-lg);
-    padding: var(--space-75) var(--space-100); border: 1px solid var(--color-stroke-divider); border-radius: var(--radius-medium);
-    background: var(--color-bg-default); text-align: start;
-  }
-  .lookup-results button:hover { border-color: var(--color-stroke-strong); background: var(--color-bg-hover); }
-  .lookup-results strong { font: var(--font-12-medium); }
-  .lookup-results span { color: var(--color-text-secondary); }
+  .lookup-results .select-option { width: 100%; text-align: start; }
+  /* On a panel the hover step is the 6% fill; the 12% one is for floating lists. */
+  .lookup-results .select-option:hover { background: var(--color-bg-hover); }
+  .lookup-results strong, .lookup-results span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .lookup-results strong { flex: 0 1 auto; font: var(--font-12-medium); }
+  .lookup-results span { flex: 1 1 0; text-align: end; color: var(--color-text-secondary); }
   .thumb-label { font: var(--font-11-regular); color: var(--color-text-secondary); }
   /* Three tiles share the rail's width, whatever is left beside its scrollbar. */
   .thumb-grid-sm { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -27,17 +29,22 @@
   .thumb-card svg { border-radius: 0; }
 
   /* ── Parameters rail ── */
-  .params-summary { color: var(--color-text-secondary); }
-  /* A caption needs more room than the 92px a number gets. */
-  .input-wide { width: 150px; }
-  /* Palette names are phrases, and longer still in translation. */
-  .select-wide { width: 150px; }
-  .field-message {
-    margin: 0 var(--space-200) var(--space-100); padding: var(--space-75) var(--space-100);
-    border-radius: var(--radius-medium); background: var(--color-warning-subtlest); color: var(--color-text-primary);
-  }
-  .gen-rail-content > .field-message, .gen-params-content > .field-message { margin-inline: 0; }
-  .export-footer { border-top: 1px solid var(--color-stroke-divider); background: var(--color-bg-subtlest); }
+  /* Inputs and selects keep the platform's 92 and 110px. A caption longer than its field scrolls
+   * inside it; a long palette name is cut short on the closed select and whole in its list. */
+  select.select { text-overflow: ellipsis; }
+  /* An alert under a field row lines up with the rows of its card. */
+  .prop-card-body > .alert { margin: 0 var(--space-200) var(--space-100); }
+  /* Prose in a card: what the Files card says about the export. */
+  .card-note { margin: 0; padding: var(--space-100) var(--space-200); color: var(--color-text-secondary); overflow-wrap: anywhere; }
+  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-75); color: var(--color-text-primary); }
+  .legend i { width: 12px; height: 12px; border-radius: var(--radius-small); }
+  /* A cut or a score is a line, an engraving a filled area: the swatches say so, since score and engrave share a colour. */
+  .legend i.line { height: 0; border-top: 2px solid currentColor; border-radius: 0; }
+  .legend i:not(:first-child) { margin-inline-start: var(--space-100); }
+  .file-list { display: flex; flex-direction: column; gap: var(--space-50); margin: 0; padding: 0 var(--space-200) var(--space-150); list-style: none; color: var(--color-text-secondary); }
+  .file-list li { display: flex; justify-content: space-between; gap: var(--space-150); font-variant-numeric: tabular-nums; }
+  .file-list li > :first-child { min-width: 0; overflow-wrap: anywhere; }
+  .file-list li > :last-child { flex: none; }
   .export-note { margin: 0; color: var(--color-text-secondary); }
   /* The SDK draws the platform's button in this slot; these are its documented theming hooks. */
   [data-atomm-export-button] {
@@ -45,45 +52,52 @@
     --atomm-export-bg: var(--color-brand-default); --atomm-export-bg-hover: var(--color-brand-hover);
   }
 
-  /* ── Canvas ── */
+  /* ── Canvas: the preview and the template's overlays, nothing else ── */
   .artboard {
     position: absolute; inset: 64px var(--space-300); display: grid; place-items: center;
     transform-origin: center; pointer-events: none;
+    /* The drawing is the product, not interface: it never mirrors with the language. */
+    direction: ltr;
   }
-  .artboard.sheet { inset-block-end: 150px; }
   .artboard img { max-width: 100%; max-height: 100%; background: var(--color-bg-default); border-radius: var(--radius-small); box-shadow: var(--shadow-100); }
-  .zoom-value { font: var(--font-12-regular); font-variant-numeric: tabular-nums; min-width: 48px; }
-  .canvas-credit { margin: 0; max-width: 46ch; color: var(--color-text-secondary); font: var(--font-11-regular); }
-
-  /* What the Export view says about the files: one plate, bottom-end, the slot the template reserves. */
-  .export-facts {
-    position: absolute; inset-block-end: var(--gutter); inset-inline-end: var(--gutter); z-index: 1;
-    display: flex; flex-direction: column; gap: var(--space-75);
-    width: min(360px, calc(100% - 2 * var(--gutter))); max-height: 45%; overflow-y: auto;
-    padding: var(--space-150) var(--space-200); border-radius: var(--radius-large);
-    background: var(--color-bg-default); box-shadow: var(--shadow-100);
-  }
-  .export-facts p { margin: 0; color: var(--color-text-secondary); overflow-wrap: anywhere; }
-  .export-facts strong { color: var(--color-text-primary); font: var(--font-12-medium); }
-  .export-facts .legend { display: flex; align-items: center; gap: var(--space-75); color: var(--color-text-primary); }
-  .export-facts .legend i { width: 12px; height: 12px; border-radius: var(--radius-small); }
-  /* A cut or a score is a line, an engraving a filled area: the swatches say so, since score and engrave share a colour. */
-  .export-facts .legend i.line { height: 0; border-top: 2px solid currentColor; border-radius: 0; }
-  .export-facts .legend i:not(:first-child) { margin-inline-start: var(--space-100); }
-  .export-facts summary { min-height: var(--control-mini); cursor: pointer; }
-  .export-facts ul { display: flex; flex-direction: column; gap: 2px; margin: var(--space-75) 0 0; padding: 0; list-style: none; color: var(--color-text-secondary); }
-  .export-facts li { display: flex; justify-content: space-between; gap: var(--space-150); font-variant-numeric: tabular-nums; }
+  .gen-canvas-stage > .gen-canvas-hint { max-width: 46ch; margin: 0; padding-inline: var(--space-300); }
+  .zoom-value { min-width: 48px; }
+  /* The first button sits against the canvas edge, where a centred tooltip would be cut off. */
+  .zoom-cluster > button:first-child > .tooltip { inset-inline-start: 0; translate: none; }
+  /* A set that is loading: the platform's progress block where the preview was. It comes before
+   * the overlays in the markup, so they stay above it without a stacking order of their own. */
+  .canvas-progress { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--gutter); background: var(--color-bg-editor); }
+  .canvas-progress .gen-progress { max-width: 100%; }
 
   /* ── Tips ── */
-  .tips-scroll { overflow-y: auto; min-height: 0; }
   .dialog-media { padding: var(--space-150); }
   .dialog-media svg, .dialog-media img { max-width: 100%; max-height: 243px; }
   .dialog-media img { background: var(--color-bg-default); border-radius: var(--radius-small); }
   .tip-slide p + p { margin-block-start: var(--space-100); }
 
-  /* Where the regions stack, the bottom overlays share a column and the facts plate sits above the zoom cluster. */
+  /* ── Right-to-left ──
+   * The platform's sheet mirrors the switch knob and the slider fill with [dir="rtl"] ancestor
+   * rules. Nested as it is under .atomm-workbench, those look for the attribute inside the
+   * workbench and miss a dir set on <html>. :dir() asks the element itself which way it runs.
+   * The build rewrites :dir() into a list of right-to-left languages for browsers without it,
+   * which follows `lang` and not `dir`, so the same rules are also keyed on a dir attribute
+   * on the workbench or anything above it. */
+  .switch:dir(rtl) input:checked ~ .knob { transform: translateX(-16px); }
+  .slider:dir(rtl)::-webkit-slider-runnable-track { background: linear-gradient(to left, var(--color-brand-default) var(--fill, 40%), var(--color-track-off) var(--fill, 40%)); }
+  .slider:dir(rtl):disabled::-webkit-slider-runnable-track { background: var(--color-stroke-divider); }
+  [dir="rtl"] & .switch input:checked ~ .knob, &[dir="rtl"] .switch input:checked ~ .knob { transform: translateX(-16px); }
+  [dir="rtl"] & .slider::-webkit-slider-runnable-track, &[dir="rtl"] .slider::-webkit-slider-runnable-track { background: linear-gradient(to left, var(--color-brand-default) var(--fill, 40%), var(--color-track-off) var(--fill, 40%)); }
+  [dir="rtl"] & .slider:disabled::-webkit-slider-runnable-track, &[dir="rtl"] .slider:disabled::-webkit-slider-runnable-track { background: var(--color-stroke-divider); }
+
+  /* ── Below 960 px, where the regions stack ──
+   * The platform asks that export stay pinned. Its own sheet makes the footer sticky, which holds only
+   * while the parameters rail is on screen, and stacked that rail is three screens down. Fixed to the
+   * region instead (the region is the containing block: it is a size container), with room left under
+   * the last card so nothing hides behind it. */
   @container (max-width: 959px) {
-    .export-facts { inset-block-end: 64px; max-height: 38%; }
-    .canvas-credit { display: none; }
+    .gen-rail-footer { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 3; }
+    .gen-body { padding-block-end: 124px; }
+    /* Three tiles across the full width would each be a third of the screen. Keep the rail's own measure. */
+    .thumb-grid-sm { max-width: 288px; }
   }
 }

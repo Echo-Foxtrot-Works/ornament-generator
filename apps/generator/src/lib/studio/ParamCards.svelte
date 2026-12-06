@@ -1,6 +1,7 @@
 <script lang="ts">
   import { FRAME_LIMITS, FRAME_SHAPES, paramFields, type FrameShape } from "@ornaments/core";
   import { t, tm, type MessageKey } from "#lib/i18n/i18n.ts";
+  import Alert from "#lib/studio/Alert.svelte";
   import Icon from "#lib/studio/Icon.svelte";
   import NumberField from "#lib/studio/NumberField.svelte";
   import { PALETTES } from "#lib/studio/palette.ts";
@@ -31,12 +32,12 @@
     </span>
   </div>
   {#each FRAME_NUMBERS as field (field.key)}
-    <NumberField id="f-{field.key}" label={t(field.label)} unit="mm" value={studio.frame[field.key]} min={FRAME_LIMITS[field.key].min} max={FRAME_LIMITS[field.key].max} step={field.step} onchange={(value) => (studio.frame[field.key] = value)} />
+    <NumberField id="f-{field.key}" label={t(field.label)} unit="mm" display={studio.unit} revision={studio.revision} value={studio.frame[field.key]} min={FRAME_LIMITS[field.key].min} max={FRAME_LIMITS[field.key].max} step={field.step} onchange={(value) => (studio.frame[field.key] = value)} />
   {/each}
   <div class="field-row">
     <label for="f-palette">{t("field.palette")}</label>
     <span class="select-field">
-      <select class="select select-wide" id="f-palette" bind:value={studio.paletteId}>
+      <select class="select" id="f-palette" bind:value={studio.paletteId}>
         {#each PALETTES as palette (palette.id)}<option value={palette.id}>{t(`palette.${palette.id}` as MessageKey)}</option>{/each}
       </select>
       <Icon name="chevron" />
@@ -48,7 +49,7 @@
 <PropCard id="card-module" title={label(studio.module.name)}>
   {#each fields as [key, field] (key)}
     {#if field.kind === "number"}
-      <NumberField id="p-{key}" label={label(field.label)} unit={field.unit} value={Number(studio.params[key])} min={field.min} max={field.max} step={field.step} onchange={(value) => (studio.params[key] = value)} />
+      <NumberField id="p-{key}" label={label(field.label)} unit={field.unit} display={studio.unit} revision={studio.revision} value={Number(studio.params[key])} min={field.min} max={field.max} step={field.step} onchange={(value) => (studio.params[key] = value)} />
     {:else}
       <div class="field-row">
         <label for="p-{key}">{label(field.label)}</label>
@@ -65,7 +66,7 @@
             <Icon name="chevron" />
           </span>
         {:else if field.kind === "text"}
-          <input class="input input-wide" id="p-{key}" type="text" maxlength={field.maxLength} value={studio.params[key]} oninput={(event) => (studio.params[key] = event.currentTarget.value)} />
+          <input class="input" id="p-{key}" type="text" maxlength={field.maxLength} value={studio.params[key]} oninput={(event) => (studio.params[key] = event.currentTarget.value)} />
         {/if}
       </div>
     {/if}
@@ -73,9 +74,9 @@
 </PropCard>
 
 <PropCard id="card-export" title={t("card.set")}>
-  <NumberField id="f-sheet-width" label={t("field.sheetWidth")} unit="mm" value={studio.sheet.widthMm} min={SHEET_LIMITS.min} max={SHEET_LIMITS.max} step={1} onchange={(value) => (studio.sheet.widthMm = value)} />
-  <NumberField id="f-sheet-height" label={t("field.sheetHeight")} unit="mm" value={studio.sheet.heightMm} min={SHEET_LIMITS.min} max={SHEET_LIMITS.max} step={1} onchange={(value) => (studio.sheet.heightMm = value)} />
+  <NumberField id="f-sheet-width" label={t("field.sheetWidth")} unit="mm" display={studio.unit} revision={studio.revision} value={studio.sheet.widthMm} min={SHEET_LIMITS.min} max={SHEET_LIMITS.max} step={1} onchange={(value) => (studio.sheet.widthMm = value)} />
+  <NumberField id="f-sheet-height" label={t("field.sheetHeight")} unit="mm" display={studio.unit} revision={studio.revision} value={studio.sheet.heightMm} min={SHEET_LIMITS.min} max={SHEET_LIMITS.max} step={1} onchange={(value) => (studio.sheet.heightMm = value)} />
   <div class="field-row"><span class="field-label">{t("field.ornaments")}</span><span class="value">{studio.items.length}</span></div>
   <div class="field-row"><span class="field-label">{t("field.sheets")}</span><span class="value">{sheetCount ?? "…"}</span></div>
-  {#if oversized}<p class="field-message" role="status">{t("field.oversized")}</p>{/if}
+  {#if oversized}<Alert kind="warning">{t("field.oversized")}</Alert>{/if}
 </PropCard>

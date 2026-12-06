@@ -107,5 +107,5 @@ export function buildFrame(config: FrameConfigV1): FrameGeometry {
 }
 
 export function frameContext(frame: FrameGeometry): FrameContext {
-  return { artwork: { ...frame.artwork }, minFeatureMm: MIN_FEATURE_MM };
+  return { artwork: { ...frame.artwork }, window: frame.window, minFeatureMm: MIN_FEATURE_MM };
 }
