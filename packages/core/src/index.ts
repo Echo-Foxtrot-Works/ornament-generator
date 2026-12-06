@@ -26,10 +26,10 @@ export type {
 export { defaultParams, paramFields, parseParams } from "./module/params.ts";
 export { createModuleRegistry, type ModuleRegistry } from "./module/registry.ts";
 
-export { createProjectConfig, DEFAULT_FRAME, FRAME_LIMITS, FRAME_SHAPES, parseProjectConfig, type FrameConfigV1, type FrameShape, type ProjectConfigV1 } from "./project/config.ts";
+export { createProjectConfig, DEFAULT_FRAME, FRAME_LIMITS, CLASSIC_SHAPES, FRAME_SHAPES, parseProjectConfig, type FrameConfigV1, type FrameShape, type ProjectConfigV1 } from "./project/config.ts";
 
 export { clipLines, clipPolygons, evenOddPolygons, nonZeroPolygons, offsetPolygons, strokeLines, unionPolygons } from "./geometry/clip.ts";
-export { circle, pointInPolygons, polygonArea, polygonBounds, rectangle, ringCentroid, solid, translatePolygons, type Bounds } from "./geometry/shapes.ts";
+export { circle, pointInPolygons, polygonArea, polygonBounds, rectangle, ringCentroid, simplifyPolygons, solid, translatePolygons, type Bounds } from "./geometry/shapes.ts";
 
 export { buildFrame, frameContext, MIN_FEATURE_MM, type FrameGeometry } from "./ornament/frame.ts";
 export { planOrnament, type OrnamentPlan, type PlacedText, type PlanPiece, type PlanWarning } from "./ornament/stack.ts";

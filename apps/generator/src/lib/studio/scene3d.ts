@@ -2,9 +2,9 @@ import type { OrnamentPlan, PlanPiece, Polygon } from "@ornaments/core";
 import { polygonBounds } from "@ornaments/core";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { FALLBACK_COLOUR, type Palette } from "#lib/studio/palette.ts";
+import { FALLBACK_COLOUR, inkFor, type Palette } from "#lib/studio/palette.ts";
 
-const LEVEL: Record<PlanPiece["layer"], number> = { back: 0, frame: 1, accent: 2 };
+const LEVEL: Record<PlanPiece["layer"], number> = { back: 0, frame: 1, accent: 2, rim: 3, crown: 4 };
 /** Canvas pixels per millimetre for the engraving drawn on each piece. */
 const INK_RESOLUTION = 12;
 
@@ -27,8 +27,8 @@ function shapeOf(polygon: Polygon): THREE.Shape {
 }
 
 /** A piece's scoring and engraving (captions included: they are outlines among the fills), drawn once to a transparent texture that lies on its top face. */
-function ink(piece: PlanPiece, colour: string): THREE.Mesh | undefined {
-  if (!piece.scores.length && !piece.fills.length) return undefined;
+function ink(piece: PlanPiece, colour: string, palette: Palette): THREE.Mesh | undefined {
+  if (!piece.scores.length && !piece.fills.length && !piece.paints.length) return undefined;
   const bounds = polygonBounds(piece.polygons);
   const width = bounds.maxX - bounds.minX;
   const height = bounds.maxY - bounds.minY;
@@ -47,6 +47,14 @@ function ink(piece: PlanPiece, colour: string): THREE.Mesh | undefined {
     ring.forEach((point, index) => (index ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y)));
     if (close) context.closePath();
   };
+  // Hand colouring goes under the engraving and the scored lines that bound it.
+  for (const paint of piece.paints) {
+    context.fillStyle = palette.materials[paint.material] ?? FALLBACK_COLOUR;
+    context.beginPath();
+    for (const polygon of paint.polygons) for (const ring of [polygon.outer, ...polygon.holes]) trace(ring, true);
+    context.fill("evenodd");
+  }
+  context.fillStyle = colour;
   for (const polygon of piece.fills) {
     context.beginPath();
     for (const ring of [polygon.outer, ...polygon.holes]) trace(ring, true);
@@ -159,7 +167,7 @@ export function createScene(host: HTMLElement): Scene3D {
         );
         body.position.z = z;
         stack.add(body);
-        const marks = ink(piece, piece.layer === "back" ? palette.engraveOnBack : palette.engrave);
+        const marks = ink(piece, inkFor(palette, piece), palette);
         if (marks) {
           marks.position.z = z + thicknessMm + 0.02;
           stack.add(marks);

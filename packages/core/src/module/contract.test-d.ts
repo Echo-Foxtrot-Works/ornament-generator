@@ -68,7 +68,8 @@ interface NestedParams {
 // @ts-expect-error an object is not a parameter value
 export type Nested = OrnamentModule<NestedParams>;
 
-// Captions go on the two plates. Accent pieces have no place for a line of text, and one given there was silently dropped.
+// Captions go on a plate: the back, the frame, or on the accent layer the top plate of a contour.
 export const onBack: DesignText = { id: "t", layer: "back", role: "title", text: "Pine" };
-// @ts-expect-error text cannot be put on the accent layer
-export const onAccent: DesignText = { id: "t", layer: "accent", role: "title", text: "Pine" };
+export const onTop: DesignText = { id: "t", layer: "accent", role: "title", text: "Pine", at: { x: 0, y: 0, sizeMm: 4 } };
+// @ts-expect-error there is no such layer
+export const onNothing: DesignText = { id: "t", layer: "top", role: "title", text: "Pine" };

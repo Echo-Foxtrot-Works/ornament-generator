@@ -1,5 +1,5 @@
 import type { DataIO, LookupOption, OrnamentModule, ParamSchema } from "@ornaments/core";
-import { composeHole } from "./compose/hole.ts";
+import { composeLayeredHole } from "./compose/layered.ts";
 import type { CourseModel, HoleModel } from "./model.ts";
 import { GOLF_TRANSLATIONS } from "./locales/index.ts";
 import { parseOsmCourse } from "./source/osm.ts";
@@ -10,10 +10,11 @@ export { proceduralCourse, proceduralHole } from "./source/procedural.ts";
 export { HOLES_LEFT_OUT_MESSAGE, NO_HOLES_MESSAGE, OSM_ATTRIBUTION, parseOsmCourse } from "./source/osm.ts";
 export { GOLF_SOURCES } from "./locales/index.ts";
 export { composeHole, type ComposeOptions } from "./compose/hole.ts";
+export { composeLayeredHole } from "./compose/layered.ts";
 export { fitHole, MINIMUM_RADIUS_MM, type FittedHole } from "./compose/fit.ts";
 
 export type GolfParams = {
-  /** An OpenStreetMap element, "way/123" or "relation/123"; empty for an invented course. */
+  /** An OpenStreetMap element: "way/123" or "relation/123", a course's outline, or "hole/123", one hole of a course mapped without one. Empty for an invented course. */
   courseId: string;
   courseName: string;
   holeCount: "9" | "18";
@@ -23,7 +24,7 @@ export type GolfParams = {
 };
 
 /** The course API's paths. The Worker in workers/course-api serves them. */
-const COURSE_ID = /^(way|relation)\/\d{1,12}$/;
+const COURSE_ID = /^(way|relation|hole)\/\d{1,12}$/;
 const searchPath = (query: string) => `/v1/courses/search?q=${encodeURIComponent(query)}`;
 const coursePath = (id: string) => `/v1/courses/${id}`;
 
@@ -46,7 +47,7 @@ const params: ParamSchema<GolfParams> = {
   trees: { kind: "boolean", label: "Engrave trees", default: true },
 };
 
-/** Thrown for a course id that is not an OpenStreetMap way or relation. */
+/** Thrown for a course id that is not an OpenStreetMap way, relation or hole. */
 export const BAD_COURSE_MESSAGE = "That is not a course this studio can load.";
 const HOLE_LABEL = "Hole {number}";
 
@@ -67,7 +68,7 @@ export const golfModule: OrnamentModule<GolfParams, CourseModel> = {
   compose: (course, item, values, frame) => {
     const hole = course.holes.find((candidate) => holeId(candidate) === item.id);
     if (!hole) throw new Error(`${course.name} has no ${item.id}.`);
-    return composeHole(hole, { title: values.courseName || course.name, showYardage: values.showYardage, trees: values.trees }, frame);
+    return composeLayeredHole(hole, { title: values.courseName || course.name, showYardage: values.showYardage, trees: values.trees }, frame);
   },
   translations: GOLF_TRANSLATIONS,
   attribution: (course) => course.attribution,

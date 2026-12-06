@@ -79,6 +79,55 @@ export function polygonBounds(polygons: readonly Polygon[]): Bounds {
   return bounds;
 }
 
+/** The points of an open run that matter: an end is kept, and so is any point further than `tolerance` from the line its neighbours leave. */
+function thinned(run: readonly Point2D[], tolerance: number): Point2D[] {
+  const keep = new Uint8Array(run.length);
+  keep[0] = 1;
+  keep[run.length - 1] = 1;
+  const spans: [number, number][] = [[0, run.length - 1]];
+  while (spans.length) {
+    const [first, last] = spans.pop()!;
+    const a = run[first]!;
+    const b = run[last]!;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    let worst = 0;
+    let at = -1;
+    for (let index = first + 1; index < last; index += 1) {
+      const point = run[index]!;
+      const away = length === 0 ? Math.hypot(point.x - a.x, point.y - a.y) : Math.abs((b.x - a.x) * (a.y - point.y) - (a.x - point.x) * (b.y - a.y)) / length;
+      if (away > worst) {
+        worst = away;
+        at = index;
+      }
+    }
+    if (worst > tolerance) {
+      keep[at] = 1;
+      spans.push([first, at], [at, last]);
+    }
+  }
+  return run.filter((_, index) => keep[index]);
+}
+
+/**
+ * The same shapes with fewer points: no edge moves by more than
+ * `toleranceMm`. Offsets of offsets pile up points a cut cannot tell apart,
+ * and every boolean after them is slower for each one. A ring that would be
+ * left with fewer than three points is kept as it was.
+ */
+export function simplifyPolygons(polygons: readonly Polygon[], toleranceMm: number): Polygon[] {
+  const ring = (points: readonly Point2D[]): Point2D[] => {
+    if (points.length < 8) return [...points];
+    // A ring has no ends, so it is cut in two where it is widest and each half thinned between those two points.
+    let far = 0;
+    for (let index = 1; index < points.length; index += 1) {
+      if (Math.hypot(points[index]!.x - points[0]!.x, points[index]!.y - points[0]!.y) > Math.hypot(points[far]!.x - points[0]!.x, points[far]!.y - points[0]!.y)) far = index;
+    }
+    const kept = [...thinned(points.slice(0, far + 1), toleranceMm).slice(0, -1), ...thinned([...points.slice(far), points[0]!], toleranceMm).slice(0, -1)];
+    return kept.length >= 3 ? kept : [...points];
+  };
+  return polygons.map((polygon) => ({ outer: ring(polygon.outer), holes: polygon.holes.map(ring) }));
+}
+
 export function translatePolygons(polygons: readonly Polygon[], dx: number, dy: number): Polygon[] {
   const move = (ring: readonly Point2D[]) => ring.map((point) => ({ x: point.x + dx, y: point.y + dy }));
   return polygons.map((polygon) => ({ outer: move(polygon.outer), holes: polygon.holes.map(move) }));

@@ -1,6 +1,6 @@
 # Ornament Generator
 
-Browser studio for laser-cut, three-layer Christmas ornaments, built to run on [Atomm](https://www.atomm.com/creativetools). The first ornament type draws golf course holes, one ornament per hole, and can generate the full set for a course.
+Browser studio for laser-cut, layered Christmas ornaments, built to run on [Atomm](https://www.atomm.com/creativetools). The first ornament type draws golf course holes, one ornament per hole, and can generate the full set for a course.
 
 **Status: live at https://ornaments.echofoxtrot.works, not yet on Atomm.** It draws invented courses, loads real ones from OpenStreetMap, previews each hole in 2D and 3D, and exports cut files for one ornament or a full set, through Atomm's export button when it runs there. It has not been submitted to Atomm: [atomm/review-readiness.md](atomm/review-readiness.md) lists what is left. See [docs/architecture.md](docs/architecture.md) for the design, the known gaps and the build order.
 

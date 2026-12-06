@@ -1,6 +1,6 @@
 # Architecture
 
-A browser studio that turns data into laser-cut, three-layer ornaments. Ornament types are **modules**; golf course holes are the first. The app also ships as an Atomm creative tool.
+A browser studio that turns data into laser-cut, layered ornaments. Ornament types are **modules**; golf course holes are the first. The app also ships as an Atomm creative tool.
 
 ## The one flow
 
@@ -25,7 +25,7 @@ frame config ──▶ core: FrameContext ──▶ module.compose(data, item) �
 
 A module reaches the network only through the `DataIO` it is handed. A `lookup` parameter (a value picked from search results, such as a real course) is the one place a schema carries a function: its `search` also goes through `DataIO`. If the data's licence needs a credit, the module returns it from `attribution`, and the studio shows it and ships it with every export: as `ATTRIBUTION.txt` in a set, and as a `<desc>` inside every SVG, since a drawing is often passed on alone.
 
-## The three layers
+## The layers
 
 | Layer | What it is | Module content |
 | --- | --- | --- |
@@ -37,10 +37,26 @@ A module reaches the network only through the `DataIO` it is handed. A `lookup` 
 
 - Artwork is clipped to the body; inlays to the window.
 - Anything narrower than `MIN_FEATURE_MM` (1.5 mm) is removed, and so is a hole too small to cut. A region that leaves nothing is reported as `empty-region`. A narrow slit open to an edge is not caught.
+- A region with `attach: "paint"` cuts nothing: it is an area of the pieces of its layer to colour by hand. Its outline is scored there and the area kept in `piece.paints` for the previews.
+- A glued region with `overhang` is not trimmed to the body or the window.
 - The frame plate is the ring plus bridged regions, minus a pocket for each inlay. Only the largest connected part is kept; the rest is reported as `detached`.
 - Where loose regions on one layer overlap, the later one in the module's list keeps the area.
 - Each loose piece's outline is scored on whatever it is glued to: inlays on the back plate, accents on the frame plate and inlays.
 - An accent with less than half its area resting on the frame layer is reported as `unsupported`. It is still cut.
+
+### Stacked as plates
+
+A design may instead set `stack: "plates"`. Every layer is then a plate of the whole body, and the artwork is cut into them from the top, so each shows the one below:
+
+| Plate | Layer | What a module does with it |
+| --- | --- | --- |
+| Crown | `crown` | Loose pieces glued on the rim plate, such as cut-out lettering. Each is scored on the rim where it goes |
+| Rim | `rim` | Exists only if a region opens it or joins it. What is left is a border and whatever else the module kept, such as a panel for words. A region joined to it (`attach: "frame"`) is not trimmed to the body: a banner may hang over the edge. It is the only plate that can be larger than the body |
+| Top | `accent` | `attach: "open"` regions are holes in it. Glued regions on this layer are pieces set into those holes, resting on the plate below |
+| Middle | `frame` | `open` regions are holes through to the back. `glue` regions are inlays in pockets, as on a ring |
+| Back | `back` | Solid. Engraving shows where the plates above are open |
+
+Openings are clipped to the window, so no cut reaches the ring and each plate stays one piece with the hanger on it. `plates` on the design names the palette key each plate wears, and a caption with `at` goes where the module says, on the plate of its layer or, with `on`, on a region's piece. `planOrnament` thins every region's points first (`simplifyPolygons`, 0.02 mm): shapes built from many offsets otherwise make every later step slow.
 
 Text never leaves core as text. `planOrnament` sets each caption in Lora (`packages/core/src/text/`, glyph outlines baked into the package) and fits it to the material it will be seen on: the piece itself, or for the back plate the part of it inside the window, since the frame covers the rest. A line that would still be cut by an edge is shrunk further; if it cannot be made to fit, what is left is engraved and a `text-clipped` warning says so. The letters are added to the piece's `fills`. An exported file therefore needs no font where it is opened. `piece.texts` records what the letters say and where.
 
@@ -50,19 +66,25 @@ Kerf is not part of the plan. `ornamentSvg` applies it at export: outer edges mo
 
 `packages/module-golf/src/compose/` does this in two steps.
 
-`fitHole` stands the hole upright (tee at the bottom, green at the top), scales it into the part of the window above the caption band, and enlarges features that would be too small to cut. At true scale the green of a 500 m hole is a 3 mm dot, so greens, bunkers, water and tees have minimum sizes, and hazards are nudged outward so an enlarged green does not swallow them.
+`fitHole` stands the hole upright (tee at the bottom, green at the top), scales it into a box, and enlarges features that would be too small to cut. At true scale the green of a 500 m hole is a 3 mm dot, so greens, bunkers, water and tees have minimum sizes, and hazards are nudged outward so an enlarged green does not swallow them.
 
-`composeHole` then assigns layers:
+`composeLayeredHole` (`layered.ts`) is what the module uses. It is built up, three levels on an ordinary ring frame, so every ornament of a set has the same outline and hangs the same way:
 
-| Piece | Layer | Why |
-| --- | --- | --- |
-| Caption band across the bottom of the window | frame, joined | Gives the text a guaranteed place, and the hole something to stand on |
-| Fairway, plus a spine from the band through the tee, along the line of play, through the green to the top of the ring | frame, joined | The spine makes the plate one piece whatever shape the fairway is, including a par 3 with no fairway. Real data rarely puts the tee and green on the hole's line, so the spine goes to where they are, and any other part (a second tee, a fairway beside a dogleg, a lobe cut off by a bunker) is tied to it |
-| Bunkers and water | frame, inlay | Flush with the fairway. They may bite into the strip but are cut back from the spine, so they can never sever it |
-| Green and tee | accent | Raised, each on a margin of grass |
-| Trees | back, engraved | Fill the rough that shows through the window, clear of everything glued above |
+| Piece | Layer | Palette key | What it is |
+| --- | --- | --- | --- |
+| Back plate | back | `rough` | The whole body, dyed green, with trees engraved where it shows |
+| Frame plate | frame, joined | `rim` | The ring and a panel across the foot, dyed red. Under the plaque it follows the plaque's shape, so all of the plaque has something to lie on |
+| Hole | frame, glued | `frame` | One piece of bare wood inside the ring: tee, fairway and green joined along the line of play, widened to take in every hazard |
+| Green, tee, bunkers, water | frame, `paint` | `green`, `tee`, `sand`, `water` | Not pieces. Outlines scored on the hole piece, to be coloured in with alcohol markers; the scored line stops the ink running. Small glued parts were hard to handle |
+| Plaque | accent, `overhang` | `lettering` | One piece of bare wood in the shape of "Hole 7", lying across the panel and out past the edge. Its face is a `fill` engraving of everything but the letters, with a scored line round each letter to clean its edge. Nothing is cut out of it |
 
-A test builds every hole of several seeded courses on every frame shape and requires one frame plate, a supported green and no warning that a part came loose or was left out. (Specks of frame under 9 mm² are dropped silently; the test does not see those.) Any new data source must keep that test passing.
+On a disc or a bauble (a round window) the plaque sits at the foot, its lower edge level with the bottom of the window, where the circle is far narrower than the words, so its corners hang over the edge. The course name, par and yards then follow the top of the ring under the hanger, letter by letter, as a `fill` engraving on the frame plate: the planner sets type only in straight lines. The line is shrunk to the arc it may use, 1.1 radians each way. On other shapes the plaque sits over a straight engraved line, placed where the window is still half its width, and usually stays inside the body.
+
+No two areas to be coloured touch or cross, since a patch inside two outlines has no colour of its own. Hazards keep 0.6 mm off the green and the tee; where sand and water meet, which happens once small bunkers are drawn larger than life, the bunker keeps its shape and the water is drawn round it at the same distance. A test checks every pair on several seeded courses.
+
+The hole is fitted to the room above the plaque and drawn smaller, in steps, until all of it lies inside the ring with rough to spare; a second green mapped beyond the first can still fall under a round or pointed rim and is then left out. The "Dyed wood" palette previews this as a red rim, green rough, bare-wood fairway and plaque, and marker colours: yellow sand, blue water, green greens, red tees.
+
+`composeHole` (`hole.ts`) is the earlier, built-up composition: a caption band and the fairway bridged to the ring by a spine, hazards inlaid, green and tee raised, trees on the back. The module no longer calls it; it and its tests remain, and a test still builds every hole of several seeded courses with it on the four classic shapes.
 
 ### Real courses
 
@@ -75,8 +97,7 @@ A test builds every hole of several seeded courses on every frame shape and requ
 - An outline mapped as a multipolygon in several ways is joined into rings.
 - A club with repeated hole numbers (27 or 36 holes in loops) is numbered loop by loop. More than 36 holes are cut to the first 36, and `CourseModel.notice` says so; the studio shows it.
 - A hole with no green mapped gets a stand-in. A course with no `golf=hole` lines cannot be built, and the parser says so; many courses are mapped only as an outline.
-
-`compose/hole.ts` then makes sure every green lies inside the frame's window (`FrameContext.window`), shifting or shrinking the hole a little on pointed frames.
+- The reverse also happens: holes mapped and no outline. The course API finds such a course by the place that carries its name and hands over the run of holes around one of them (`hole/<id>`); the parser reads it like any other.
 
 The data arrives through the course API (`workers/course-api`, see its README): Nominatim for search; for layout Overpass, with OpenStreetMap's own API as the fallback, and a shared store so each course is fetched once. Whatever the source, it hands on elements in Overpass's shape, so the parser can change without flushing a cache.
 
@@ -91,12 +112,12 @@ The data arrives through the course API (`workers/course-api`, see its README): 
 | --- | --- |
 | `packages/core/src/module/` | The `OrnamentModule` contract, parameter schema helpers, the registry |
 | `packages/core/src/geometry/` | Polygon booleans, offsets and line clipping (Clipper, on a 0.1 µm grid); basic shapes and measures |
-| `packages/core/src/ornament/` | `buildFrame` (body, hanger, ring, window per shape) and `planOrnament` (design to pieces) |
+| `packages/core/src/ornament/` | `buildFrame` (body, hanger, ring, window per shape: disc, bauble, hexagon, shield, and the arch, a round-topped tablet; the disc is the default) and `planOrnament` (design to pieces) |
 | `packages/core/src/text/` | `outlineText` and `textWidth`: captions as letter outlines, from baked Lora glyph data (OFL; see `lora/README.md`) |
 | `packages/core/src/project/` | `ProjectConfigV1`: the versioned saved-project shape |
 | `packages/core/src/export/` | `ornamentSvg` (one ornament's pieces in a row), `materialSheets` (a set sorted onto stock by material), `exportPackage` (the files of a full-set download), SVG primitives, Atomm's processing colours |
 | `packages/module-golf/src/source/` | Where holes come from: `procedural.ts` draws a course from a seed, `osm.ts` reads a real one |
-| `packages/module-golf/src/compose/` | `fitHole` and `composeHole` (see above) |
+| `packages/module-golf/src/compose/` | `fitHole`, `composeCutInHole` and the unused `composeHole` (see above) |
 | `workers/course-api/` | Cloudflare Worker: course search and layout, cached |
 | `apps/generator/src/lib/modules.ts` | The registry of modules this build ships |
 | `apps/generator/src/lib/studio/` | The studio: `studio.svelte.ts` holds the state, `Studio.svelte` the layout, `ParamCards.svelte` the controls built from the module's schema, `OrnamentPreview.svelte` the assembled view |
@@ -155,7 +176,7 @@ The translations were written by a language model and have not been read by nati
 
 ## Status
 
-In place: the workspace, the module contract and registry, project config, four frame shapes, the stack planner, SVG export per ornament and per material sheet, the full-set package, a golf module with invented and real courses, the course API Worker, and the studio in Atomm's layout with 2D, 3D and Export views, Tips, course search and the platform export hook.
+In place: the workspace, the module contract and registry, project config, five frame shapes, the stack planner (ring and plates), SVG export per ornament and per material sheet, the full-set package, a golf module with invented and real courses, the course API Worker, and the studio in Atomm's layout with 2D, 3D and Export views, Tips, course search and the platform export hook.
 
 ### Exporting a set
 
@@ -167,6 +188,13 @@ The build writes `licenses.txt` beside the site (`scripts/write-third-party-lice
 
 Known gaps in what is built:
 
+- Nothing has been cut in this design yet. How the plaque's overhanging corners survive handling, how a large engraved ground looks on the chosen stock, whether marker ink stays inside a scored line, and how the dyes read, all need a test cut.
+- The line along the rim is a few millimetres tall at 90 mm and smaller for a long course name; nothing warns when it becomes too small to engrave. It is artwork to the planner, so a character the typeface lacks is dropped from it without the `missing-glyphs` warning.
+- The `plates` stack, the `rim` and `crown` layers and `attach: "open"` are in core and tested, but no module uses them now: the golf module went back to building up.
+- Planning a hole takes tens of milliseconds, most of it the plaque's lettering.
+- The size field is labelled as a width, but for the arch it is the height.
+- The preview's other three palettes predate the four-plate design and were only given colours for its new keys.
+- A course with no outline is found only if some small mapped place carries its name. Two such courses within 300 m of each other load as one.
 - Captions come in one typeface, and it covers Latin scripts only. A character it lacks is left out and reported; a course named in Chinese, Japanese, Korean, Thai, Cyrillic or Greek gets no caption.
 - Text sits at a fixed height per role; only its size is fitted to the piece.
 - The glyph data adds about 60 KB (gzipped) to the studio's first load. It could be cut to the characters Latin course names use, or loaded after first paint.

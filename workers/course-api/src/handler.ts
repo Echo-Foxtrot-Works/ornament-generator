@@ -4,6 +4,9 @@
  * It is a cached front for public map services, so the browser never talks to
  * them directly: Nominatim (search by name), Overpass (a course's `golf=*`
  * features) and, when no Overpass server answers, OpenStreetMap's own API.
+ * A course is normally its outline (`leisure=golf_course`). One with holes
+ * mapped but no outline is found by the place that carries its name, and is
+ * then the run of holes around one of them.
  * It does not interpret the layout; the golf module's parser does, so a parser
  * fix needs no cache flush here.
  *
@@ -40,7 +43,11 @@ export interface Deps {
 }
 
 export interface CourseResult {
-  /** "way/123" or "relation/123". */
+  /**
+   * "way/123" or "relation/123": the course's outline. Or "hole/123": one hole
+   * of a course that has holes mapped but no outline, which stands for the
+   * whole run of holes around it.
+   */
   id: string;
   name: string;
   /** Where it is, to tell courses of the same name apart. */
@@ -70,8 +77,28 @@ const MAX_AREA_BYTES = 25_000_000;
 const MAX_SEARCH_BYTES = 2_000_000;
 /** In square degrees. The largest resorts are a few thousandths; this only stops a mis-tagged giant. */
 const MAX_COURSE_AREA = 0.02;
+/** A search whose look for courses without an outline could not be finished is kept only this long. */
+const PARTIAL_SEARCH_TTL_S = 300;
+/**
+ * A place is looked in for unmapped courses only if its box is at most this
+ * large, in square degrees: a housing estate or a resort, not a town.
+ */
+const MAX_PROBE_AREA = 0.004;
+/** How many places one search looks in, and how many holes it reads back. */
+const MAX_PROBES = 3;
+const MAX_PROBE_HOLES = 150;
+/**
+ * A course with no outline is the run of holes around one of them: holes
+ * whose lines come within `LINK_M` of each other, and the features within
+ * `FEATURE_M` of those lines. Next tees are rarely 100 m from the last green;
+ * the course next door is usually further than this. `AROUND_M` is how far
+ * from the first hole anything is fetched at all.
+ */
+const LINK_M = 300;
+const FEATURE_M = 150;
+const AROUND_M = 2_500;
 // Bump when the shape of a cached body changes.
-const CACHE_VERSION = "v4";
+const CACHE_VERSION = "v5";
 
 class HttpError extends Error {
   /**
@@ -177,6 +204,13 @@ function parseJson(text: string): unknown {
   }
 }
 
+interface LatLon {
+  lat: number;
+  lon: number;
+}
+
+const isLatLon = (value: unknown): value is LatLon => typeof value === "object" && value !== null && Number.isFinite((value as LatLon).lat) && Number.isFinite((value as LatLon).lon);
+
 interface NominatimPlace {
   osm_type?: unknown;
   osm_id?: unknown;
@@ -184,32 +218,172 @@ interface NominatimPlace {
   type?: unknown;
   name?: unknown;
   display_name?: unknown;
+  /** South, north, west, east, as text. */
+  boundingbox?: unknown;
 }
 
-async function nominatim(deps: Deps, env: Env, query: string): Promise<CourseResult[]> {
+async function nominatim(deps: Deps, env: Env, query: string): Promise<NominatimPlace[]> {
   const url = `${env.NOMINATIM_ORIGIN}/search?format=jsonv2&limit=20&q=${encodeURIComponent(query)}`;
   const places = parseJson(await readCapped(await upstream(deps, env, url, { headers: { "accept-language": "en" } }), MAX_SEARCH_BYTES, new HttpError(503, BUSY)));
   // A rate-limit or error page is not "no results": saying so would be cached as the answer for a day.
   if (!Array.isArray(places)) throw new HttpError(503, BUSY);
-  return (places as NominatimPlace[]).flatMap((place): CourseResult[] => {
-    if (place?.category !== "leisure" || place.type !== "golf_course") return [];
+  return (places as unknown[]).filter((place): place is NominatimPlace => typeof place === "object" && place !== null);
+}
+
+/** A place's name, and the rest of its address to tell it from others of that name. */
+function label(place: NominatimPlace): { name: string; detail: string } | undefined {
+  const [first, ...rest] = (typeof place.display_name === "string" ? place.display_name : "").split(",").map((part) => part.trim());
+  const name = typeof place.name === "string" && place.name ? place.name : first;
+  return name ? { name, detail: rest.join(", ").slice(0, 120) } : undefined;
+}
+
+const isCourse = (place: NominatimPlace) => place.category === "leisure" && place.type === "golf_course";
+
+function courses(places: NominatimPlace[]): CourseResult[] {
+  return places.flatMap((place): CourseResult[] => {
+    if (!isCourse(place)) return [];
     // A course mapped as a single point has no area to look for holes in.
     if (place.osm_type !== "way" && place.osm_type !== "relation") return [];
     if (typeof place.osm_id !== "number" || !Number.isSafeInteger(place.osm_id) || place.osm_id <= 0) return [];
-    const [first, ...rest] = (typeof place.display_name === "string" ? place.display_name : "").split(",").map((part) => part.trim());
-    const name = typeof place.name === "string" && place.name ? place.name : first;
-    if (!name) return [];
-    return [{ id: `${place.osm_type}/${place.osm_id}`, name, detail: rest.join(", ").slice(0, 120) }];
+    const named = label(place);
+    return named ? [{ id: `${place.osm_type}/${place.osm_id}`, ...named }] : [];
   });
 }
 
-async function search(deps: Deps, env: Env, query: string): Promise<{ results: CourseResult[] }> {
+/** The words of a name that tell one course from another: not "golf", "club" or "the". */
+const COMMON_WORDS = new Set(["golf", "club", "course", "courses", "links", "country", "resort", "the", "and", "at", "of"]);
+const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 2 && !COMMON_WORDS.has(word));
+/** Whether a name answers a search: it shares a telling word with it. A search with no telling word is answered by anything. */
+function answers(query: string, name: string): boolean {
+  const asked = words(query);
+  const named = new Set(words(name));
+  return !asked.length || asked.some((word) => named.has(word));
+}
+
+interface Box {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+}
+
+function boxOf(place: NominatimPlace): Box | undefined {
+  if (!Array.isArray(place.boundingbox) || place.boundingbox.length !== 4) return undefined;
+  const [south, north, west, east] = (place.boundingbox as unknown[]).map((value) => Number(value));
+  if (![south, north, west, east].every(Number.isFinite) || south! >= north! || west! >= east!) return undefined;
+  return { south: south!, west: west!, north: north!, east: east! };
+}
+
+/** Metres between two points, near enough for telling one course from the next. */
+function metres(a: LatLon, b: LatLon): number {
+  const east = (a.lon - b.lon) * 111_320 * Math.cos(((a.lat + b.lat) / 2) * (Math.PI / 180));
+  const north = (a.lat - b.lat) * 110_540;
+  return Math.hypot(east, north);
+}
+
+/** One Overpass query, sent to every server at once; the first usable answer wins. Rejects when none gives one. */
+async function overpass(deps: Deps, env: Env, query: string, limit: number): Promise<OverpassElement[]> {
+  const endpoints = env.OVERPASS_URLS.split(",").map((entry) => entry.trim()).filter(Boolean);
+  const race = new AbortController();
+  try {
+    return await Promise.any(endpoints.map(async (endpoint) => {
+      const response = await upstream(deps, env, endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `data=${encodeURIComponent(query)}` }, OVERPASS_TIMEOUT_MS, race.signal);
+      // Overpass reports overload or a broken database as an HTML or XML page, sometimes with a 200 status.
+      const parsed = parseJson(await readCapped(response, limit, new HttpError(502, TOO_LARGE, undefined, true))) as { elements?: unknown; remark?: unknown };
+      // A query that ran out of time or memory still answers 200, with what it had so far and a remark saying so.
+      if (typeof parsed.remark === "string" && /error|timed out|memory/i.test(parsed.remark)) throw new HttpError(503, BUSY);
+      return (Array.isArray(parsed.elements) ? parsed.elements : []).filter((element): element is OverpassElement => typeof element === "object" && element !== null);
+    }));
+  } catch (error) {
+    throw (error instanceof AggregateError ? (error.errors as unknown[]) : [error]).find((reason) => reason instanceof HttpError && reason.final) ?? new HttpError(503, BUSY);
+  } finally {
+    race.abort();
+  }
+}
+
+/**
+ * Courses that have holes mapped but no outline, which a search for golf
+ * courses cannot find: there is nothing tagged as one. Their name is usually
+ * on something else, a housing estate or a resort. So each small place the
+ * name search found is looked in for hole lines, and where there are some,
+ * the place is offered as a course, known by one of its holes.
+ */
+async function unmapped(deps: Deps, env: Env, query: string, places: NominatimPlace[]): Promise<CourseResult[]> {
+  const candidates = places.flatMap((place) => {
+    const box = boxOf(place);
+    const named = label(place);
+    if (isCourse(place) || !box || !named || !answers(query, named.name)) return [];
+    return (box.north - box.south) * (box.east - box.west) <= MAX_PROBE_AREA ? [{ box, ...named }] : [];
+  }).slice(0, MAX_PROBES);
+  if (!candidates.length) return [];
+
+  const boxes = candidates.map(({ box }) => `way[golf=hole](${[box.south, box.west, box.north, box.east].map((degrees) => degrees.toFixed(7)).join(",")});`).join("");
+  const holes = await overpass(deps, env, `[out:json][timeout:10];(${boxes});out tags center ${MAX_PROBE_HOLES};`, MAX_SEARCH_BYTES).then(
+    (found) => found.flatMap((element) => {
+      const centre = (element as { center?: unknown }).center;
+      return element.type === "way" && typeof element.id === "number" && Number.isSafeInteger(element.id) && element.id > 0 && isLatLon(centre) ? [{ id: element.id, ref: element.tags?.ref, centre }] : [];
+    }),
+    // No Overpass server answered. OpenStreetMap's own API can say what is in a box, at the price of
+    // downloading all of it, so only the likeliest place is looked in.
+    async () => {
+      const { box } = candidates[0]!;
+      const area = await osmJson(deps, env, `${env.OSM_API_ORIGIN}/api/0.6/map.json?bbox=${[box.west, box.south, box.east, box.north].map((degrees) => degrees.toFixed(7)).join(",")}`);
+      const shapes = geometryReader(area);
+      return area.flatMap((element) => {
+        const line = element.type === "way" && element.tags?.golf === "hole" && element.id !== undefined ? shapes.ofWay(element) : [];
+        return line.length >= 2 ? [{ id: element.id!, ref: element.tags?.ref as unknown, centre: line[line.length >> 1]! }] : [];
+      }).slice(0, MAX_PROBE_HOLES);
+    },
+  );
+
+  const results: CourseResult[] = [];
+  const taken = new Set<number>();
+  for (const { box, name, detail } of candidates) {
+    const within = holes.filter((hole) => !taken.has(hole.id) && hole.centre.lat >= box.south && hole.centre.lat <= box.north && hole.centre.lon >= box.west && hole.centre.lon <= box.east);
+    if (!within.length) continue;
+    // The course is known by its first hole, or failing a number by its oldest: the same search then always gives the same id.
+    const first = within.find((hole) => hole.ref === "1") ?? within.reduce((lowest, hole) => (hole.id < lowest.id ? hole : lowest));
+    // One course to a place: the holes that chain from that one. Any others in the box belong to a neighbour with no name to give them.
+    const chain = [first];
+    for (let grown = true; grown; ) {
+      grown = false;
+      for (const hole of within) {
+        // Centre to centre, so further than line to line: two holes of 500 m side by side are that far apart end to end.
+        if (!chain.includes(hole) && chain.some((linked) => metres(linked.centre, hole.centre) <= 2 * LINK_M)) {
+          chain.push(hole);
+          grown = true;
+        }
+      }
+    }
+    for (const hole of chain) taken.add(hole.id);
+    results.push({ id: `hole/${first.id}`, name, detail });
+  }
+  return results;
+}
+
+async function search(deps: Deps, env: Env, query: string): Promise<{ results: CourseResult[]; complete: boolean }> {
   // Nominatim's tag filter: only golf courses, matched on their name and on where they are.
   // A plain search for "Pebble Beach Golf Links" returns the restaurant of that name and nothing else.
-  const results = await nominatim(deps, env, `[leisure=golf_course] ${query.replace(/[[\]]/g, " ")}`);
-  if (results.length) return { results };
-  // The filter can miss a course that a plain search finds by an alternative name.
-  return { results: await nominatim(deps, env, query) };
+  const filtered = courses(await nominatim(deps, env, `[leisure=golf_course] ${query.replace(/[[\]]/g, " ")}`));
+  // Done, if one of them is what was asked for. The filter also answers a name it does not know with
+  // whatever courses it likes, so results alone do not mean the course was found.
+  if (filtered.some((result) => answers(query, result.name))) return { results: filtered, complete: true };
+
+  // The filter can miss a course that a plain search finds by an alternative name. And a plain search
+  // finds the places that a course without an outline may lie in.
+  const places = await nominatim(deps, env, query);
+  const plain = courses(places);
+  let complete = true;
+  const hidden = await unmapped(deps, env, query, places).catch((error: unknown) => {
+    // The map services being busy must not hide the courses that were found; but the answer is then not one to keep for a day.
+    if (!(error instanceof HttpError)) throw error;
+    complete = false;
+    return [] as CourseResult[];
+  });
+  const seen = new Set<string>();
+  const results = [...plain, ...hidden, ...filtered].filter((result) => !seen.has(result.id) && seen.add(result.id));
+  if (!results.length && !complete) throw new HttpError(503, BUSY);
+  return { results, complete };
 }
 
 interface OverpassElement {
@@ -250,11 +424,6 @@ async function fromOverpass(deps: Deps, env: Env, endpoint: string, type: "way" 
       ...(Array.isArray(element.members) ? { members: (element.members as { role?: unknown; geometry?: unknown }[]).map((member) => ({ role: member.role, geometry: member.geometry })) } : {}),
     })),
   };
-}
-
-interface LatLon {
-  lat: number;
-  lon: number;
 }
 
 /** An element as the OpenStreetMap API returns it: ways list node ids, relations list members, nodes carry the coordinates. */
@@ -346,6 +515,106 @@ async function fromOsmApi(deps: Deps, env: Env, type: "way" | "relation", id: st
   return { elements: [{ type, id: course.id, tags: course.tags }, ...features] };
 }
 
+/** A golf feature with its shape, as both sources deliver it to the parser. */
+interface Feature {
+  type: unknown;
+  id: unknown;
+  tags?: Record<string, unknown>;
+  geometry?: LatLon[];
+  members?: { role?: unknown; geometry?: LatLon[] }[];
+}
+
+const points = (feature: Feature): LatLon[] => [...(feature.geometry ?? []), ...(feature.members ?? []).flatMap((member) => member.geometry ?? [])].filter(isLatLon);
+
+/** How near a set of points comes to a line, in metres. */
+function reach(from: LatLon[], line: LatLon[]): number {
+  let nearest = Infinity;
+  for (const point of from) {
+    for (let index = 1; index < line.length; index += 1) {
+      const a = line[index - 1]!;
+      const b = line[index]!;
+      // On a plane through the point: fine over the few hundred metres that matter here.
+      const scale = 111_320 * Math.cos(point.lat * (Math.PI / 180));
+      const [ax, ay, bx, by] = [(a.lon - point.lon) * scale, (a.lat - point.lat) * 110_540, (b.lon - point.lon) * scale, (b.lat - point.lat) * 110_540];
+      const lengthSquared = (bx - ax) ** 2 + (by - ay) ** 2;
+      const t = lengthSquared === 0 ? 0 : Math.min(1, Math.max(0, -(ax * (bx - ax) + ay * (by - ay)) / lengthSquared));
+      nearest = Math.min(nearest, Math.hypot(ax + t * (bx - ax), ay + t * (by - ay)));
+    }
+  }
+  return nearest;
+}
+
+/**
+ * The course a hole belongs to, where no outline says: the holes that chain
+ * from it, each within `LINK_M` of one already taken, and the features beside
+ * them. The first element stands for the course, as an outline would.
+ */
+function courseAround(seed: number, features: Feature[]): CourseData {
+  const holes = features.filter((feature) => feature.type === "way" && feature.tags?.golf === "hole" && (feature.geometry?.length ?? 0) >= 2);
+  const first = holes.find((hole) => hole.id === seed);
+  if (!first) throw new HttpError(404, NOT_A_COURSE, undefined, true);
+  const chain = [first];
+  for (let grown = true; grown; ) {
+    grown = false;
+    for (const hole of holes) {
+      if (chain.includes(hole)) continue;
+      if (chain.some((linked) => Math.min(reach(hole.geometry!, linked.geometry!), reach(linked.geometry!, hole.geometry!)) <= LINK_M)) {
+        chain.push(hole);
+        grown = true;
+      }
+    }
+  }
+  const beside = features.filter((feature) => {
+    if (holes.includes(feature) || typeof feature.tags?.golf !== "string") return false;
+    const shape = points(feature);
+    return shape.length >= 2 && chain.some((hole) => reach(shape, hole.geometry!) <= FEATURE_M);
+  });
+  return { elements: [{ type: "holes", id: seed, tags: {} }, ...chain, ...beside] };
+}
+
+/** The golf features around a hole from Overpass, then cut down to that hole's course. */
+async function holeFromOverpass(deps: Deps, env: Env, id: string): Promise<CourseData> {
+  // The way only if it is a hole, then everything tagged golf=* near it. The tag test is in the query, so
+  // an id that is a motorway costs the server a lookup and nothing more.
+  const elements = await overpass(deps, env, `[out:json][timeout:25];way(${id})[golf=hole]->.hole;.hole out tags;nwr(around.hole:${AROUND_M})[golf];out geom;`, MAX_COURSE_BYTES);
+  // Nothing back means "no hole with that id here", which a lagging mirror also says. OpenStreetMap's own API is the one that knows.
+  if (elements[0]?.tags?.golf !== "hole") throw new HttpError(503, BUSY);
+  return courseAround(Number(id), elements.slice(1).map((element) => ({
+    type: element.type,
+    id: element.id,
+    tags: element.tags,
+    ...(Array.isArray(element.geometry) ? { geometry: (element.geometry as unknown[]).filter(isLatLon) } : {}),
+    ...(Array.isArray(element.members) ? { members: (element.members as { role?: unknown; geometry?: unknown }[]).map((member) => ({ role: member.role, geometry: Array.isArray(member.geometry) ? (member.geometry as unknown[]).filter(isLatLon) : [] })) } : {}),
+  })));
+}
+
+/** The same from OpenStreetMap's own API: the hole, then everything mapped in a box round it. */
+async function holeFromOsmApi(deps: Deps, env: Env, id: string): Promise<CourseData> {
+  const notACourse = () => new HttpError(404, NOT_A_COURSE, undefined, true);
+  const [self] = await osmJson(deps, env, `${env.OSM_API_ORIGIN}/api/0.6/way/${id}.json`).catch((error: unknown) => {
+    if (error instanceof HttpError && (error.upstreamStatus === 404 || error.upstreamStatus === 410)) throw notACourse();
+    throw error;
+  });
+  if (self?.tags?.golf !== "hole") throw notACourse();
+  const own = await osmJson(deps, env, `${env.OSM_API_ORIGIN}/api/0.6/way/${id}/full.json`);
+  const line = geometryReader(own).ofWay(own.find((element) => element.type === "way" && element.id === Number(id)));
+  if (line.length < 2) throw notACourse();
+  const north = AROUND_M / 110_540;
+  const east = AROUND_M / (111_320 * Math.cos(line[0]!.lat * (Math.PI / 180)));
+  const box = { west: Math.min(...line.map((point) => point.lon)) - east, south: Math.min(...line.map((point) => point.lat)) - north, east: Math.max(...line.map((point) => point.lon)) + east, north: Math.max(...line.map((point) => point.lat)) + north };
+  // A hole line a degree long is not a hole.
+  if ((box.east - box.west) * (box.north - box.south) > MAX_COURSE_AREA) throw new HttpError(502, TOO_LARGE, undefined, true);
+
+  const area = await osmJson(deps, env, `${env.OSM_API_ORIGIN}/api/0.6/map.json?bbox=${[box.west, box.south, box.east, box.north].map((degrees) => degrees.toFixed(7)).join(",")}`);
+  const around = geometryReader(area);
+  return courseAround(Number(id), area.flatMap((element): Feature[] => {
+    if (!element.tags?.golf) return [];
+    if (element.type === "way") return [{ type: "way", id: element.id, tags: element.tags, geometry: around.ofWay(element) }];
+    if (element.type === "relation") return [{ type: "relation", id: element.id, tags: element.tags, members: (element.members ?? []).filter((member) => member.type === "way").map((member) => ({ role: member.role, geometry: around.ofWay(around.way(member.ref)) })) }];
+    return [];
+  }));
+}
+
 /**
  * A course's golf features, and where they came from. Every Overpass server
  * is asked at once and the first usable answer wins: the public servers are
@@ -354,7 +623,15 @@ async function fromOsmApi(deps: Deps, env: Env, type: "way" | "relation", id: st
  * OpenStreetMap's own API does. It comes second because it is meant for
  * editors, and a read through it downloads the whole neighbourhood.
  */
-async function course(deps: Deps, env: Env, type: "way" | "relation", id: string): Promise<{ data: CourseData; source: "overpass" | "osm" }> {
+async function course(deps: Deps, env: Env, type: "way" | "relation" | "hole", id: string): Promise<{ data: CourseData; source: "overpass" | "osm" }> {
+  if (type === "hole") {
+    try {
+      return { data: await holeFromOverpass(deps, env, id), source: "overpass" };
+    } catch (error) {
+      if (error instanceof HttpError && error.final) throw error;
+    }
+    return { data: await holeFromOsmApi(deps, env, id), source: "osm" };
+  }
   const endpoints = env.OVERPASS_URLS.split(",").map((entry) => entry.trim()).filter(Boolean);
   const race = new AbortController();
   try {
@@ -488,12 +765,15 @@ async function route(request: Request, env: Env, deps: Deps): Promise<Response> 
   if (url.pathname === "/v1/courses/search") {
     const query = (url.searchParams.get("q") ?? "").trim().replace(/\s+/g, " ");
     if (query.length < 3 || query.length > 80) throw new HttpError(400, "Search for a course by name, using 3 to 80 characters.");
-    response = await cached(deps, `search/${encodeURIComponent(query.toLowerCase())}`, async () => ({ value: await search(deps, env, query), edgeTtl: SEARCH_TTL_S }));
+    response = await cached(deps, `search/${encodeURIComponent(query.toLowerCase())}`, async () => {
+      const { results, complete } = await search(deps, env, query);
+      return { value: { results }, edgeTtl: complete ? SEARCH_TTL_S : PARTIAL_SEARCH_TTL_S };
+    });
   }
   // No leading zeros: "42" and "042" are one course and must be one cache entry.
-  const match = /^\/v1\/courses\/(way|relation)\/([1-9]\d{0,11})$/.exec(url.pathname);
+  const match = /^\/v1\/courses\/(way|relation|hole)\/([1-9]\d{0,11})$/.exec(url.pathname);
   if (match) {
-    const [, type, id] = match as unknown as [string, "way" | "relation", string];
+    const [, type, id] = match as unknown as [string, "way" | "relation" | "hole", string];
     response = await cached(deps, `course/${type}/${id}`, async () => coursePolicy(await course(deps, env, type, id)), { shared: true, rememberFailures: true });
   }
   if (!response) throw new HttpError(404, "Not found.");

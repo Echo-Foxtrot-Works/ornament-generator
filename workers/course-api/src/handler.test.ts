@@ -97,6 +97,73 @@ describe("search", () => {
     expect(store.size + object.store.size).toBe(0);
   });
 
+  describe("for a course with holes mapped but no outline", () => {
+    // What a name search finds: no golf course, but a housing estate of that name, and a town.
+    const estate = { osm_type: "way", osm_id: 900, category: "landuse", type: "residential", name: "Flying Horse North", display_name: "Flying Horse North, Black Forest, El Paso County, Colorado, United States", boundingbox: ["39.04", "39.07", "-104.76", "-104.70"] };
+    const town = { osm_type: "relation", osm_id: 901, category: "boundary", type: "administrative", name: "Flying Horse", display_name: "Flying Horse, Colorado", boundingbox: ["38.7", "39.2", "-105.0", "-104.5"] };
+    const elsewhere = { ...estate, osm_id: 902, name: "Northgate", display_name: "Northgate, Colorado" };
+    const junk = place({ osm_id: 77, name: "Drumm Farm Golf Club", display_name: "Drumm Farm Golf Club, Independence, Missouri" });
+    const hole = (id: number, ref: string, lat: number, lon: number) => ({ type: "way", id, tags: { golf: "hole", ref }, center: { lat, lon } });
+    // Three holes of one course, and one of another 3 km east in the same box.
+    const holes = { elements: [hole(512, "2", 39.05, -104.73), hole(511, "1", 39.052, -104.725), hole(513, "3", 39.047, -104.727), hole(600, "1", 39.05, -104.705)] };
+    const answer = (found: () => Response) => ({ url }: Call) => {
+      if (url.startsWith("https://nominatim.test")) return Response.json(url.includes("golf_course") ? [junk] : [town, estate, elsewhere]);
+      return found();
+    };
+
+    it("looks for holes in the small places that carry the name, and offers the place as a course", async () => {
+      const { deps, calls } = world(answer(() => Response.json(holes)));
+      const response = await handle(get("/v1/courses/search?q=Flying%20Horse%20North"), env, deps);
+      // Known by its first hole; the course the filter offered instead comes after it.
+      expect(await body(response)).toEqual({
+        results: [
+          { id: "hole/511", name: "Flying Horse North", detail: "Black Forest, El Paso County, Colorado, United States" },
+          { id: "way/77", name: "Drumm Farm Golf Club", detail: "Independence, Missouri" },
+        ],
+      });
+      // Two name searches, then every Overpass server at once with one query.
+      expect(calls.map((call) => new URL(call.url).host)).toEqual(["nominatim.test", "nominatim.test", "overpass.test", "mirror.test"]);
+      const query = new URLSearchParams(String(calls[2]!.init?.body)).get("data")!;
+      // The estate's box only: the town is too large to look through, and Northgate is not what was asked for.
+      expect(query).toBe("[out:json][timeout:10];(way[golf=hole](39.0400000,-104.7600000,39.0700000,-104.7000000););out tags center 150;");
+    });
+
+    it("does not look when a golf course of that name was found", async () => {
+      const { deps, calls } = world(({ url }) => Response.json(url.includes("golf_course") ? [place({ name: "The Club at Flying Horse" })] : [estate]));
+      expect(((await body(await handle(get("/v1/courses/search?q=Flying%20Horse"), env, deps))).results as unknown[]).length).toBe(1);
+      expect(calls).toHaveLength(1);
+    });
+
+    it("offers nothing for a place with no holes in it", async () => {
+      const { deps } = world(answer(() => Response.json({ elements: [] })));
+      expect(await body(await handle(get("/v1/courses/search?q=Flying%20Horse%20North"), env, deps))).toEqual({ results: [{ id: "way/77", name: "Drumm Farm Golf Club", detail: "Independence, Missouri" }] });
+    });
+
+    it("asks the OpenStreetMap API what is in the likeliest place when no Overpass server answers", async () => {
+      const node = (id: number, lat: number, lon: number) => ({ type: "node", id, lat, lon });
+      const mapped = { elements: [node(1, 39.05, -104.73), node(2, 39.053, -104.73), node(3, 39.054, -104.728), node(4, 39.057, -104.728), { type: "way", id: 512, nodes: [3, 4], tags: { golf: "hole", ref: "2" } }, { type: "way", id: 511, nodes: [1, 2], tags: { golf: "hole", ref: "1" } }, { type: "way", id: 700, nodes: [1, 3], tags: { highway: "service" } }] };
+      const { deps, calls, store } = world(answer(() => new Response("<html>Too busy</html>", { status: 200 })));
+      const real = deps.fetch;
+      deps.fetch = (url, init) => (url.startsWith("https://osm.test") ? (calls.push({ url, init }), Promise.resolve(Response.json(mapped))) : real(url, init));
+      const response = await handle(get("/v1/courses/search?q=Flying%20Horse%20North"), env, deps);
+      expect(((await body(response)).results as { id: string }[]).map((result) => result.id)).toEqual(["hole/511", "way/77"]);
+      expect(calls.at(-1)!.url).toBe("https://osm.test/api/0.6/map.json?bbox=-104.7600000,39.0400000,-104.7000000,39.0700000");
+      // A whole answer, so kept for the day.
+      expect([...store.values()][0]!.headers.get("cache-control")).toBe("public, max-age=86400");
+    });
+
+    it("keeps what it found when every map service is busy, but only for five minutes", async () => {
+      const { deps, store } = world(answer(() => new Response("<html>Too busy</html>", { status: 200 })));
+      const response = await handle(get("/v1/courses/search?q=Flying%20Horse%20North"), env, deps);
+      expect(((await body(response)).results as { id: string }[]).map((result) => result.id)).toEqual(["way/77"]);
+      expect([...store.values()][0]!.headers.get("cache-control")).toBe("public, max-age=300");
+      // With nothing found at all, "busy" is the honest answer, and it is not kept.
+      const empty = world(({ url }) => (url.startsWith("https://nominatim.test") ? Response.json(url.includes("golf_course") ? [] : [estate]) : new Response("", { status: 504 })));
+      expect((await handle(get("/v1/courses/search?q=Flying%20Horse%20North"), env, empty.deps)).status).toBe(503);
+      expect(empty.store.size).toBe(0);
+    });
+  });
+
   it.each(["", "ab", "x".repeat(81)])("rejects the query %j without calling out", async (query) => {
     const { deps, calls } = world(() => Response.json([]));
     const response = await handle(get(`/v1/courses/search?q=${encodeURIComponent(query)}`), env, deps);
@@ -313,6 +380,76 @@ describe("course", () => {
     });
   });
 
+  describe("known by one of its holes", () => {
+    // Hole 1 runs north from (0,0). Hole 2 starts 100 m east of its green. A third hole, of another course, is 1 km east.
+    const line = (id: number, ref: string, lon: number, south: number) => ({ type: "way", id, tags: { golf: "hole", ref }, geometry: [{ lat: south, lon }, { lat: south + 0.003, lon }], nodes: [1, 2] });
+    const area = (golf: string, id: number, lat: number, lon: number) => ({ type: "way", id, tags: { golf }, geometry: [{ lat, lon }, { lat: lat + 0.0001, lon }, { lat, lon: lon + 0.0001 }, { lat, lon }] });
+    const nearby = [
+      line(511, "1", 0, 0),
+      line(512, "2", 0.0009, 0.003),
+      line(600, "1", 0.009, 0),
+      area("green", 520, 0.003, 0),
+      area("bunker", 521, 0.004, 0.0012),
+      // The neighbour's green, and a bunker of nobody's.
+      area("green", 620, 0.003, 0.009),
+      area("bunker", 621, 0.02, 0.02),
+      { type: "relation", id: 530, tags: { golf: "fairway", type: "multipolygon" }, members: [{ type: "way", ref: 531, role: "outer", geometry: [{ lat: 0.001, lon: 0 }, { lat: 0.002, lon: 0.0001 }] }] },
+      { type: "node", id: 540, tags: { golf: "pin" }, lat: 0.003, lon: 0 },
+    ];
+    const ids = async (response: Response) => ((await body(response)).elements as { type: string; id: number }[]).map((element) => `${element.type}/${element.id}`);
+
+    it("takes the holes that chain from it and the features beside them, and leaves the neighbour's", async () => {
+      const { deps, calls } = world(() => Response.json({ elements: [{ type: "way", id: 511, tags: { golf: "hole", ref: "1" } }, ...nearby] }));
+      const response = await handle(get("/v1/courses/hole/511"), env, deps);
+      expect(response.status).toBe(200);
+      // First what stands for the course, then its holes, then what lies beside them. No pin: a point has no shape to read.
+      expect(await ids(response)).toEqual(["holes/511", "way/511", "way/512", "way/520", "way/521", "relation/530"]);
+      expect(new URLSearchParams(String(calls[0]!.init?.body)).get("data")).toBe("[out:json][timeout:25];way(511)[golf=hole]->.hole;.hole out tags;nwr(around.hole:2500)[golf];out geom;");
+    });
+
+    it("gives the same course whichever of its holes is asked for", async () => {
+      const { deps } = world(() => Response.json({ elements: [{ type: "way", id: 512, tags: { golf: "hole" } }, ...nearby] }));
+      expect((await ids(await handle(get("/v1/courses/hole/512"), env, deps))).slice(1).sort()).toEqual(["relation/530", "way/511", "way/512", "way/520", "way/521"]);
+    });
+
+    it("falls back to the OpenStreetMap API, asking for a box round the hole", async () => {
+      const node = (id: number, lat: number, lon: number) => ({ type: "node", id, lat, lon });
+      const mapped = {
+        elements: [
+          node(1, 0, 0), node(2, 0.003, 0), node(3, 0.003, 0.0009), node(4, 0.006, 0.0009), node(5, 0.003, 0.0001), node(6, 0.0031, 0), node(7, 0, 0.009), node(8, 0.003, 0.009),
+          { type: "way", id: 511, nodes: [1, 2], tags: { golf: "hole", ref: "1" } },
+          { type: "way", id: 512, nodes: [3, 4], tags: { golf: "hole", ref: "2" } },
+          { type: "way", id: 600, nodes: [7, 8], tags: { golf: "hole", ref: "1" } },
+          { type: "way", id: 520, nodes: [2, 5, 6, 2], tags: { golf: "green" } },
+          { type: "way", id: 700, nodes: [1, 3], tags: { highway: "service" } },
+        ],
+      };
+      const { deps, calls } = world(({ url }) => {
+        if (url.endsWith("/way/511.json")) return Response.json({ elements: [mapped.elements[8]] });
+        if (url.includes("/full.json")) return Response.json({ elements: [mapped.elements[0], mapped.elements[1], mapped.elements[8]] });
+        if (url.includes("/map.json")) return Response.json(mapped);
+        return busy();
+      });
+      expect(await ids(await handle(get("/v1/courses/hole/511"), env, deps))).toEqual(["holes/511", "way/511", "way/512", "way/520"]);
+      const box = new URL(calls.find((call) => call.url.includes("/map.json"))!.url).searchParams.get("bbox")!.split(",").map(Number);
+      // 2.5 km each way from a hole 330 m long: about 0.0226 degrees.
+      expect(box[1]).toBeCloseTo(-0.0226, 3);
+      expect(box[3]).toBeCloseTo(0.0256, 3);
+      expect(box[2]! - box[0]!).toBeCloseTo(0.0449, 3);
+    });
+
+    it("refuses a way that is not a hole, and remembers the answer", async () => {
+      const { deps, calls } = world(({ url }) => (url.endsWith("/way/9.json") ? Response.json({ elements: [{ type: "way", id: 9, tags: { highway: "motorway" } }] }) : Response.json({ elements: [] })));
+      const response = await handle(get("/v1/courses/hole/9"), env, deps);
+      expect(response.status).toBe(404);
+      const before = calls.length;
+      expect((await handle(get("/v1/courses/hole/9"), env, deps)).status).toBe(404);
+      expect(calls).toHaveLength(before);
+      expect((await handle(get("/v1/courses/hole/09"), env, deps)).status).toBe(404);
+      expect((await handle(get("/v1/courses/node/9"), env, deps)).status).toBe(404);
+    });
+  });
+
   describe("keeping what was fetched", () => {
     it("fetches a course only once", async () => {
       const { deps, calls, kept } = world(() => Response.json(overpass));
@@ -320,7 +457,7 @@ describe("course", () => {
       const after = calls.length;
       expect((await handle(get("/v1/courses/way/42"), env, deps)).status).toBe(200);
       expect(calls).toHaveLength(after);
-      expect([...kept.keys()]).toEqual(["v4/course/way/42"]);
+      expect([...kept.keys()]).toEqual(["v5/course/way/42"]);
     });
 
     it("remembers that the services are down for a minute, at the edge only", async () => {

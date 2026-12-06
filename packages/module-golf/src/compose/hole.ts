@@ -1,4 +1,4 @@
-import { circle, clipPolygons, offsetPolygons, pointInPolygons, polygonArea, polygonBounds, rectangle, ringCentroid, solid, strokeLines, unionPolygons, type DesignEngraving, type DesignRegion, type FrameContext, type OrnamentDesign, type Point2D, type Polygon } from "@ornaments/core";
+import { clipPolygons, offsetPolygons, pointInPolygons, polygonArea, polygonBounds, rectangle, ringCentroid, solid, strokeLines, unionPolygons, type DesignEngraving, type DesignRegion, type FrameContext, type OrnamentDesign, type Point2D, type Polygon } from "@ornaments/core";
 import type { HoleModel } from "../model.ts";
 import { createRng } from "../rng.ts";
 import { fitHole, type FittedHole } from "./fit.ts";
@@ -154,7 +154,7 @@ export function composeHole(hole: HoleModel, options: ComposeOptions, frame: Fra
 }
 
 /** The centre of whichever polygon lies nearest `to`. */
-function nearestCentre(polygons: Polygon[], to: Point2D): Point2D | undefined {
+export function nearestCentre(polygons: Polygon[], to: Point2D): Point2D | undefined {
   return polygons
     .map((polygon) => ringCentroid(polygon.outer))
     .sort((a, b) => Math.hypot(a.x - to.x, a.y - to.y) - Math.hypot(b.x - to.x, b.y - to.y))[0];
@@ -187,24 +187,64 @@ function tie(polygon: Polygon, path: Point2D[]): Point2D[][] {
 }
 
 /** A pin with a pennant, standing on `at`. */
-function flag(at: Point2D): Point2D[][] {
+export function flag(at: Point2D): Point2D[][] {
   return [[{ x: at.x, y: at.y + 0.6 }, { x: at.x, y: at.y - 3 }, { x: at.x + 2, y: at.y - 2.3 }, { x: at.x, y: at.y - 1.6 }]];
 }
 
-/** Tree symbols scattered over the rough: small circles, clear of everything glued on top and of each other. */
-function trees(hole: HoleModel, occupied: Polygon[], area: { minX: number; maxX: number; minY: number; maxY: number }): Point2D[][] {
+/** How large a tree is drawn, in millimetres from its centre to the tips of its outline. Nothing reaches further, so a caller may keep clear by this much. */
+const TREE_RADIUS_MM = { min: 1.3, max: 2.3 };
+/** About this share of trees are conifers; the rest are broadleaves. */
+const CONIFER_SHARE = 0.4;
+
+/**
+ * A tree seen from above, as a map draws one, in a single closed line.
+ *
+ * A broadleaf is a canopy of rounded lobes: a circle whose edge swells out in
+ * five to seven bumps with a crease between each. A conifer is a star of
+ * seven to nine points, its boughs. Each is turned by its own angle, so no
+ * two stand alike. Nothing reaches past `radius`.
+ */
+function tree(centre: Point2D, radius: number, conifer: boolean, count: number, turn: number): Point2D[] {
+  const ring: Point2D[] = [];
+  if (conifer) {
+    for (let index = 0; index < 2 * count; index += 1) {
+      const angle = turn + (index / (2 * count)) * Math.PI * 2;
+      const reach = index % 2 ? radius * 0.52 : radius;
+      ring.push({ x: centre.x + Math.cos(angle) * reach, y: centre.y + Math.sin(angle) * reach });
+    }
+  } else {
+    // Six steps to a lobe: enough for the bump to read as round at a couple of millimetres across.
+    const steps = count * 6;
+    for (let index = 0; index < steps; index += 1) {
+      const angle = (index / steps) * Math.PI * 2;
+      // Widest in the middle of a lobe, drawn in to a crease where two meet.
+      const reach = radius * (0.74 + 0.26 * Math.abs(Math.sin((count * angle) / 2)) ** 0.6);
+      ring.push({ x: centre.x + Math.cos(angle + turn) * reach, y: centre.y + Math.sin(angle + turn) * reach });
+    }
+  }
+  return [...ring, ring[0]!];
+}
+
+/**
+ * Trees scattered over the rough, clear of everything glued on top and of each other: a mix of
+ * broadleaves and conifers, each a small closed outline to score.
+ * With `inside`, a tree's centre must also lie in it: the part of a shaped plate far enough from its edge.
+ */
+export function trees(hole: HoleModel, occupied: Polygon[], area: { minX: number; maxX: number; minY: number; maxY: number }, inside?: Polygon[]): Point2D[][] {
   // Seeded from the hole itself, so a hole's trees do not move when an unrelated setting changes.
   const rng = createRng(hole.number * 7919 + (hole.yards ?? 0));
-  const placed: { centre: Point2D; radius: number }[] = [];
+  const placed: { centre: Point2D; radius: number; conifer: boolean; count: number; turn: number }[] = [];
   for (let attempt = 0; attempt < 260 && placed.length < 44; attempt += 1) {
     const centre = { x: rng.range(area.minX, area.maxX), y: rng.range(area.minY, area.maxY) };
-    const radius = rng.range(1.1, 1.9);
+    const radius = rng.range(TREE_RADIUS_MM.min, TREE_RADIUS_MM.max);
+    // Drawn for every attempt, used or not, so that one tree more or fewer does not change the look of all that follow.
+    const conifer = rng.range(0, 1) < CONIFER_SHARE;
+    const count = Math.floor(rng.range(0, 3));
+    const turn = rng.range(0, Math.PI * 2);
     if (pointInPolygons(centre, occupied)) continue;
-    if (placed.some((tree) => Math.hypot(tree.centre.x - centre.x, tree.centre.y - centre.y) < tree.radius + radius + 0.7)) continue;
-    placed.push({ centre, radius });
+    if (inside && !pointInPolygons(centre, inside)) continue;
+    if (placed.some((other) => Math.hypot(other.centre.x - centre.x, other.centre.y - centre.y) < other.radius + radius + 0.7)) continue;
+    placed.push({ centre, radius, conifer, count: (conifer ? 7 : 5) + count, turn });
   }
-  return placed.map((tree) => {
-    const ring = circle(tree.centre, tree.radius, 14);
-    return [...ring, ring[0]!];
-  });
+  return placed.map((placing) => tree(placing.centre, placing.radius, placing.conifer, placing.count, placing.turn));
 }
