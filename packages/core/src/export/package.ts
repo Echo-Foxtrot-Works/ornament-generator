@@ -1,0 +1,71 @@
+import type { ProjectConfigV1 } from "../project/config.ts";
+import { ornamentSvg } from "./ornament-svg.ts";
+import { materialSheets, type SetEntry, type Sheet, type SheetOptions } from "./sheets.ts";
+import { safeName } from "./svg-primitives.ts";
+
+export interface PackageFile {
+  /** Path inside the package, with forward slashes. */
+  path: string;
+  text: string;
+}
+
+export interface PackageOptions extends SheetOptions {
+  title: string;
+  /** A credit the data's licence requires; shipped as ATTRIBUTION.txt. */
+  attribution?: string;
+  /** Saved alongside, so the set can be regenerated. */
+  project?: ProjectConfigV1;
+}
+
+function readme(entries: readonly SetEntry[], sheets: readonly Sheet[], options: PackageOptions): string {
+  const loose = entries.reduce((sum, entry) => sum + entry.plan.pieces.filter((piece) => piece.kind === "loose").length, 0);
+  return [
+    options.title,
+    "=".repeat(options.title.length),
+    "",
+    `${entries.length} ornament(s), three layers each. All files are millimetres at full size.`,
+    "",
+    "Colours",
+    "  Red   (#FE0002)  cut",
+    "  Blue  (#2366FF)  score: artwork lines, and outlines showing where a glued piece goes",
+    "  Black (#000000)  engrave",
+    "",
+    "Two ways to cut the same set",
+    "  ornaments/  One file per ornament with all of its pieces. Use these to cut one",
+    "              ornament from a single material and colour it afterwards.",
+    "  sheets/     The whole set sorted by material, one colour of stock per file.",
+    `              Sized for ${options.sheetWidthMm} x ${options.sheetHeightMm} mm stock. A scored number beside a group of`,
+    "              small pieces is the number of the ornament they belong to.",
+    "",
+    "Sheets",
+    ...sheets.map((sheet) => `  sheets/${sheetName(sheet)}  ${sheet.pieceCount} piece(s)${sheet.oversized ? "  LARGER THAN YOUR STOCK: a piece does not fit the sheet size given" : ""}`),
+    "",
+    "Assembly, for each ornament",
+    "  1. Back plate at the bottom, scored side up.",
+    "  2. Glue the frame on top, lining up the outline and the hanger hole.",
+    "  3. Glue inlays onto the back plate inside their scored outlines.",
+    "  4. Glue accents on top, inside the outlines scored on the frame layer.",
+    `  ${loose} small piece(s) are glued on in total.`,
+    "",
+    "Captions are drawn as outlines, so no font is needed to open these files.",
+    "",
+  ].join("\n");
+}
+
+const sheetName = (sheet: Sheet) => `${safeName(sheet.material)}-${sheet.index}.svg`;
+
+/**
+ * Everything a maker needs for a set, as text files. Zipping them is the
+ * app's job, so core stays free of an archive library.
+ */
+export function exportPackage(entries: readonly SetEntry[], options: PackageOptions): PackageFile[] {
+  const sheets = materialSheets(entries, options);
+  const digits = String(entries.length).length;
+  return [
+    { path: "README.txt", text: readme(entries, sheets, options) },
+    ...(options.attribution ? [{ path: "ATTRIBUTION.txt", text: `${options.attribution}\n` }] : []),
+    ...(options.project ? [{ path: "project.json", text: `${JSON.stringify(options.project, null, 2)}\n` }] : []),
+    ...entries.map((entry, index) => ({ path: `ornaments/${String(index + 1).padStart(digits, "0")}-${safeName(entry.item.id)}.svg`, text: ornamentSvg(entry.plan, options) })),
+    ...sheets.map((sheet) => ({ path: `sheets/${sheetName(sheet)}`, text: sheet.svg })),
+  ];
+}

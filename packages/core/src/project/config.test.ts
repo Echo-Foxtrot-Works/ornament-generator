@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { createProjectConfig, DEFAULT_FRAME, parseProjectConfig } from "./config.ts";
+
+describe("project config", () => {
+  it("round-trips a new project through JSON", () => {
+    const project = createProjectConfig("golf", { courseName: "Pine Hills", holeCount: "18" });
+    expect(parseProjectConfig(JSON.parse(JSON.stringify(project)))).toEqual(project);
+  });
+
+  it("clamps the frame and drops values that are not parameters", () => {
+    const parsed = parseProjectConfig({ version: 1, moduleId: "golf", frame: { shape: "star", sizeMm: 900, kerfMm: -1 }, params: { ok: 1, nested: { no: true }, list: [1] } });
+    expect(parsed.frame).toEqual({ ...DEFAULT_FRAME, sizeMm: 150, kerfMm: 0 });
+    expect(parsed.params).toEqual({ ok: 1 });
+  });
+
+  it("refuses versions and shapes it cannot interpret", () => {
+    expect(() => parseProjectConfig({ version: 2, moduleId: "golf" })).toThrow(/Unsupported project version: 2/);
+    expect(() => parseProjectConfig({ version: 1 })).toThrow(/no moduleId/);
+    expect(() => parseProjectConfig(null)).toThrow(/Unsupported project version/);
+  });
+});

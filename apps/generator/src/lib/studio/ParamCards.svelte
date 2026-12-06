@@ -1,0 +1,81 @@
+<script lang="ts">
+  import { FRAME_LIMITS, FRAME_SHAPES, paramFields, type FrameShape } from "@ornaments/core";
+  import { t, tm, type MessageKey } from "#lib/i18n/i18n.ts";
+  import Icon from "#lib/studio/Icon.svelte";
+  import NumberField from "#lib/studio/NumberField.svelte";
+  import { PALETTES } from "#lib/studio/palette.ts";
+  import PropCard from "#lib/studio/PropCard.svelte";
+  import { SHEET_LIMITS, type StudioState } from "#lib/studio/studio.svelte.ts";
+
+  let { studio, sheetCount, oversized }: { studio: StudioState; sheetCount: number | undefined; oversized: boolean } = $props();
+
+  const shapeName = (shape: FrameShape) => t(`shape.${shape}`);
+  const FRAME_NUMBERS = [
+    { key: "sizeMm", label: "field.width", step: 1 },
+    { key: "thicknessMm", label: "field.thickness", step: 0.1 },
+    { key: "kerfMm", label: "field.kerf", step: 0.01 },
+  ] as const;
+  const label = (source: string) => tm(studio.module, source);
+  // Lookups are how a set is chosen, so they live in the lead rail; everything else is a parameter.
+  const fields = $derived(paramFields(studio.module.params).filter(([, field]) => field.kind !== "lookup"));
+</script>
+
+<PropCard id="card-ornament" title={t("card.ornament")}>
+  <div class="field-row">
+    <label for="f-shape">{t("field.shape")}</label>
+    <span class="select-field">
+      <select class="select" id="f-shape" bind:value={studio.frame.shape}>
+        {#each FRAME_SHAPES as shape (shape)}<option value={shape}>{shapeName(shape)}</option>{/each}
+      </select>
+      <Icon name="chevron" />
+    </span>
+  </div>
+  {#each FRAME_NUMBERS as field (field.key)}
+    <NumberField id="f-{field.key}" label={t(field.label)} unit="mm" value={studio.frame[field.key]} min={FRAME_LIMITS[field.key].min} max={FRAME_LIMITS[field.key].max} step={field.step} onchange={(value) => (studio.frame[field.key] = value)} />
+  {/each}
+  <div class="field-row">
+    <label for="f-palette">{t("field.palette")}</label>
+    <span class="select-field">
+      <select class="select select-wide" id="f-palette" bind:value={studio.paletteId}>
+        {#each PALETTES as palette (palette.id)}<option value={palette.id}>{t(`palette.${palette.id}` as MessageKey)}</option>{/each}
+      </select>
+      <Icon name="chevron" />
+    </span>
+  </div>
+</PropCard>
+
+<!-- Built from the module's parameter schema: a module never ships its own controls. -->
+<PropCard id="card-module" title={label(studio.module.name)}>
+  {#each fields as [key, field] (key)}
+    {#if field.kind === "number"}
+      <NumberField id="p-{key}" label={label(field.label)} unit={field.unit} value={Number(studio.params[key])} min={field.min} max={field.max} step={field.step} onchange={(value) => (studio.params[key] = value)} />
+    {:else}
+      <div class="field-row">
+        <label for="p-{key}">{label(field.label)}</label>
+        {#if field.kind === "boolean"}
+          <span class="switch">
+            <input id="p-{key}" type="checkbox" checked={studio.params[key] === true} onchange={(event) => (studio.params[key] = event.currentTarget.checked)} />
+            <span class="track" aria-hidden="true"></span><span class="knob" aria-hidden="true"></span>
+          </span>
+        {:else if field.kind === "select"}
+          <span class="select-field">
+            <select class="select" id="p-{key}" value={studio.params[key]} onchange={(event) => (studio.params[key] = event.currentTarget.value)}>
+              {#each field.options as option (option.value)}<option value={option.value}>{label(option.label)}</option>{/each}
+            </select>
+            <Icon name="chevron" />
+          </span>
+        {:else if field.kind === "text"}
+          <input class="input input-wide" id="p-{key}" type="text" maxlength={field.maxLength} value={studio.params[key]} oninput={(event) => (studio.params[key] = event.currentTarget.value)} />
+        {/if}
+      </div>
+    {/if}
+  {/each}
+</PropCard>
+
+<PropCard id="card-export" title={t("card.set")}>
+  <NumberField id="f-sheet-width" label={t("field.sheetWidth")} unit="mm" value={studio.sheet.widthMm} min={SHEET_LIMITS.min} max={SHEET_LIMITS.max} step={1} onchange={(value) => (studio.sheet.widthMm = value)} />
+  <NumberField id="f-sheet-height" label={t("field.sheetHeight")} unit="mm" value={studio.sheet.heightMm} min={SHEET_LIMITS.min} max={SHEET_LIMITS.max} step={1} onchange={(value) => (studio.sheet.heightMm = value)} />
+  <div class="field-row"><span class="field-label">{t("field.ornaments")}</span><span class="value">{studio.items.length}</span></div>
+  <div class="field-row"><span class="field-label">{t("field.sheets")}</span><span class="value">{sheetCount ?? "…"}</span></div>
+  {#if oversized}<p class="field-message" role="status">{t("field.oversized")}</p>{/if}
+</PropCard>

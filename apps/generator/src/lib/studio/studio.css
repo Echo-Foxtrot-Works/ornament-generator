@@ -1,0 +1,88 @@
+/* The studio's own additions to Atomm's stylesheet (lib/atomm/atomm-design.css,
+ * vendored and not ours to edit). Everything here uses the platform's tokens:
+ * no raw colours, control heights of 24/28/32/40, radii of 4/6/8/12. The two
+ * exceptions are the processing colours in the Export legend, which are part
+ * of the file format, and preview colours, which come from a palette. */
+.atomm-workbench.atomm-workbench {
+  /* The platform gives the studio a region; standalone, that region is the window. */
+  height: 100dvh;
+
+  /* ── Lead rail: course search and the set ── */
+  .lookup-chosen, .lookup-note { margin: 0; color: var(--color-text-secondary); }
+  .lookup-chosen strong { color: var(--color-text-primary); font: var(--font-12-medium); }
+  .lookup-row { display: flex; gap: var(--space-100); }
+  .lookup-row .input { flex: 1; width: auto; min-width: 0; }
+  .lookup-results { display: flex; flex-direction: column; gap: var(--space-50); margin: 0; padding: 0; list-style: none; }
+  .lookup-results button {
+    display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: var(--control-lg);
+    padding: var(--space-75) var(--space-100); border: 1px solid var(--color-stroke-divider); border-radius: var(--radius-medium);
+    background: var(--color-bg-default); text-align: start;
+  }
+  .lookup-results button:hover { border-color: var(--color-stroke-strong); background: var(--color-bg-hover); }
+  .lookup-results strong { font: var(--font-12-medium); }
+  .lookup-results span { color: var(--color-text-secondary); }
+  .thumb-label { font: var(--font-11-regular); color: var(--color-text-secondary); }
+  /* Three tiles share the rail's width, whatever is left beside its scrollbar. */
+  .thumb-grid-sm { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .thumb-sm .thumb-card { width: 100%; height: auto; aspect-ratio: 1; padding: var(--space-50); }
+  .thumb-card svg { border-radius: 0; }
+
+  /* ── Parameters rail ── */
+  .params-summary { color: var(--color-text-secondary); }
+  /* A caption needs more room than the 92px a number gets. */
+  .input-wide { width: 150px; }
+  /* Palette names are phrases, and longer still in translation. */
+  .select-wide { width: 150px; }
+  .field-message {
+    margin: 0 var(--space-200) var(--space-100); padding: var(--space-75) var(--space-100);
+    border-radius: var(--radius-medium); background: var(--color-warning-subtlest); color: var(--color-text-primary);
+  }
+  .gen-rail-content > .field-message, .gen-params-content > .field-message { margin-inline: 0; }
+  .export-footer { border-top: 1px solid var(--color-stroke-divider); background: var(--color-bg-subtlest); }
+  .export-note { margin: 0; color: var(--color-text-secondary); }
+  /* The SDK draws the platform's button in this slot; these are its documented theming hooks. */
+  [data-atomm-export-button] {
+    --atomm-export-width: 100%; --atomm-export-height: 32px; --atomm-export-radius: 6px;
+    --atomm-export-bg: var(--color-brand-default); --atomm-export-bg-hover: var(--color-brand-hover);
+  }
+
+  /* ── Canvas ── */
+  .artboard {
+    position: absolute; inset: 64px var(--space-300); display: grid; place-items: center;
+    transform-origin: center; pointer-events: none;
+  }
+  .artboard.sheet { inset-block-end: 150px; }
+  .artboard img { max-width: 100%; max-height: 100%; background: var(--color-bg-default); border-radius: var(--radius-small); box-shadow: var(--shadow-100); }
+  .zoom-value { font: var(--font-12-regular); font-variant-numeric: tabular-nums; min-width: 48px; }
+  .canvas-credit { margin: 0; max-width: 46ch; color: var(--color-text-secondary); font: var(--font-11-regular); }
+
+  /* What the Export view says about the files: one plate, bottom-end, the slot the template reserves. */
+  .export-facts {
+    position: absolute; inset-block-end: var(--gutter); inset-inline-end: var(--gutter); z-index: 1;
+    display: flex; flex-direction: column; gap: var(--space-75);
+    width: min(360px, calc(100% - 2 * var(--gutter))); max-height: 45%; overflow-y: auto;
+    padding: var(--space-150) var(--space-200); border-radius: var(--radius-large);
+    background: var(--color-bg-default); box-shadow: var(--shadow-100);
+  }
+  .export-facts p { margin: 0; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+  .export-facts strong { color: var(--color-text-primary); font: var(--font-12-medium); }
+  .export-facts .legend { display: flex; align-items: center; gap: var(--space-75); color: var(--color-text-primary); }
+  .export-facts .legend i { width: 12px; height: 12px; border-radius: var(--radius-small); }
+  .export-facts .legend i:not(:first-child) { margin-inline-start: var(--space-100); }
+  .export-facts summary { min-height: var(--control-mini); cursor: pointer; }
+  .export-facts ul { display: flex; flex-direction: column; gap: 2px; margin: var(--space-75) 0 0; padding: 0; list-style: none; color: var(--color-text-secondary); }
+  .export-facts li { display: flex; justify-content: space-between; gap: var(--space-150); font-variant-numeric: tabular-nums; }
+
+  /* ── Tips ── */
+  .tips-scroll { overflow-y: auto; min-height: 0; }
+  .dialog-media { padding: var(--space-150); }
+  .dialog-media svg, .dialog-media img { max-width: 100%; max-height: 243px; }
+  .dialog-media img { background: var(--color-bg-default); border-radius: var(--radius-small); }
+  .tip-slide p + p { margin-block-start: var(--space-100); }
+
+  /* Where the regions stack, the bottom overlays share a column and the facts plate sits above the zoom cluster. */
+  @container (max-width: 959px) {
+    .export-facts { inset-block-end: 64px; max-height: 38%; }
+    .canvas-credit { display: none; }
+  }
+}

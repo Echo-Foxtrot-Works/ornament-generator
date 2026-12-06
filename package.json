@@ -1,0 +1,40 @@
+{
+  "name": "ornament-generator",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Browser studio for laser-cut layered ornaments. Ornament types are modules; golf course holes are the first.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "workers/*"
+  ],
+  "scripts": {
+    "prepare": "npm exec -w @ornaments/generator -- svelte-kit sync",
+    "dev": "npm run dev -w @ornaments/generator",
+    "build": "npm run build -w @ornaments/generator",
+    "build:atomm": "VITE_SITE_ENV=atomm npm run build -w @ornaments/generator",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint . --max-warnings=0",
+    "dev:api": "npm run dev -w @ornaments/course-api",
+    "verify:atomm": "node scripts/verify-atomm-dist.mjs",
+    "package:atomm": "npm run build:atomm && node scripts/verify-atomm-dist.mjs --require-api && node scripts/package-atomm.mjs",
+    "deploy": "VITE_SITE_ENV=production npm run build -w @ornaments/generator && npm run deploy -w @ornaments/course-api"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.6",
+    "eslint": "^10.15.0",
+    "eslint-plugin-svelte": "^3.24.1",
+    "globals": "^17.14.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.2",
+    "fflate": "^0.8.3"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  }
+}
