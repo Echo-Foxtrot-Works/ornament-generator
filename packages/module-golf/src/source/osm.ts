@@ -1,4 +1,4 @@
-import { circle, clipPolygons, formatMessage, pointInPolygons, ringCentroid, solid, strokeLines, type Point2D, type Polygon } from "@ornaments/core";
+import { circle, clipPolygons, formatMessage, pointInPolygons, polygonArea, ringCentroid, solid, strokeLines, type Point2D, type Polygon } from "@ornaments/core";
 import type { CourseModel, HoleModel } from "../model.ts";
 
 export const OSM_ATTRIBUTION = "Course layout © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).";
@@ -49,19 +49,32 @@ const STAND_IN_GREEN_RADIUS_M = 10;
  * tees and greens. Tees whose outlines lie this close are one hole's: the
  * back, middle and forward tees stand in a row a few paces apart.
  */
-const TEE_GAP_M = 30;
+const TEE_GAP_M = 40;
+/**
+ * The largest area that is still a tee to play a hole from, in square metres.
+ * Anything bigger is the tee line of a driving range, which is mapped the same
+ * way and would join the tees of the holes on either side of it into one.
+ */
+const LARGEST_TEE_M2 = 1200;
 /**
  * How long such a hole may be, from its tees to the middle of its green. The
  * shortest is longer than the walk from a green to the next tee, which is what
- * a shorter pair almost always is.
+ * a shorter pair almost always is. A hole no longer than `par3` has no
+ * fairway to speak of: so a fairway looks first for tees and a green further
+ * apart than that, and on a course that maps fairways, tees and a green with
+ * none between them are a hole only if they are no further apart.
  */
-const INFERRED_LENGTH_M = { min: 60, max: 650 };
+const INFERRED_LENGTH_M = { min: 60, max: 650, par3: 270 };
 /** How far a fairway may be from the green it runs up to and from the tees that play onto it, outline to centre. */
 const FAIRWAY_REACH_M = { green: 80, tee: 300 };
 /** How far beyond the tees or the green a fairway may reach and still lie between them. */
 const FAIRWAY_OVERRUN_M = 30;
 /** How far to the side of the straight line from tees to green a fairway may swing, as a share of that line's length. */
 const DOGLEG_SWING = 0.6;
+/** How far the middle of a hole's second fairway may lie from the line drawn through its first and still bend it. */
+const SECOND_FAIRWAY_REACH_M = 40;
+/** How much longer than the straight line from tee to green a hole's line may be: a sharp dogleg adds a quarter. */
+const LONGEST_DETOUR = 1.3;
 /** A flag (`golf=pin`) this close to a green is that green's; its `ref` is the hole's number. */
 const PIN_REACH_M = 5;
 
@@ -282,22 +295,23 @@ interface TeeGroup {
  */
 function teeGroups(tees: Area[]): TeeGroup[] {
   const root = tees.map((_, index) => index);
+  // The number each group has so far, kept at its root: a tee with no number must not join two holes' tees into one.
+  const refs = tees.map((tee) => tee.ref);
   const find = (index: number): number => (root[index] === index ? index : find(root[index]!));
   for (const [index, tee] of tees.entries()) {
     for (let other = index + 1; other < tees.length; other += 1) {
-      const neighbour = tees[other]!;
-      if (tee.ref !== undefined && neighbour.ref !== undefined && tee.ref !== neighbour.ref) continue;
-      if (areaToLine(tee.outer, closed(neighbour.outer)) > TEE_GAP_M) continue;
       const [low, high] = [find(index), find(other)].sort((a, b) => a - b) as [number, number];
+      if (low === high || (refs[low] !== undefined && refs[high] !== undefined && refs[low] !== refs[high])) continue;
+      if (areaToLine(tee.outer, closed(tees[other]!.outer)) > TEE_GAP_M) continue;
       root[high] = low;
+      refs[low] ??= refs[high];
     }
   }
   return tees.flatMap((_, index): TeeGroup[] => {
     if (find(index) !== index) return [];
     const members = tees.filter((__, member) => find(member) === index);
     const centre = { x: members.reduce((sum, tee) => sum + tee.centre.x, 0) / members.length, y: members.reduce((sum, tee) => sum + tee.centre.y, 0) / members.length };
-    const refs = members.flatMap((tee) => tee.ref ?? []);
-    return [{ tees: members, centre, ref: refs.length ? Math.min(...refs) : undefined }];
+    return [{ tees: members, centre, ref: refs[index] }];
   });
 }
 
@@ -318,14 +332,19 @@ function liesBetween(fairway: Area, from: Point2D, to: Point2D): boolean {
  * The holes of a course mapped without hole lines, worked out from its tees,
  * greens and fairways. Each green is paired with the tees of one hole:
  *
- * 1. by number, where exactly one green and one set of tees carry the same
- *    `ref` (a green takes the `ref` of a flag standing on it before its own);
+ * 1. by number, where exactly one green carries a `ref` and tees carry the
+ *    same one (a green takes the `ref` of a flag standing on it before its
+ *    own), and a fairway with that `ref` is theirs; where most of the
+ *    greens are numbered, one that is not is a practice green and no hole;
  * 2. then by the fairway between them: of the greens a fairway runs up to and
- *    the tees that play onto it, the pair nearest its two ends;
+ *    the tees that play onto it, the pair nearest its two ends, the biggest
+ *    fairway choosing first, and a pair a full hole apart before a shorter;
  * 3. then, for what is left, the nearest tees and green that are a hole's
  *    length apart: the par threes, which have no fairway, and every hole of
  *    a course that maps none. This is a guess: a tee may lie nearer the
- *    green of the hole next door than its own.
+ *    green of the hole next door than its own. On a course that maps
+ *    fairways it is kept to par-three length, since a longer pair with no
+ *    fairway between is more often two strangers than a hole.
  *
  * A hole's line runs from its back tee through the middle of each fairway to
  * the middle of the green. Tees and greens that find no partner are left out:
@@ -339,7 +358,7 @@ function liesBetween(fairway: Area, from: Point2D, to: Point2D): boolean {
 function inferHoles(areas: Area[], pins: { point: Point2D; ref: number }[], clubhouses: Point2D[]): { drafts: Draft[]; teeOwners: Map<Area, Draft>; walk: Draft[] } {
   const greens = areas.filter((area) => area.kind === "greens");
   const fairways = areas.filter((area) => area.kind === "fairways");
-  const groups = teeGroups(areas.filter((area) => area.kind === "tees"));
+  let groups = teeGroups(areas.filter((area) => area.kind === "tees" && polygonArea([solid(area.outer)]) <= LARGEST_TEE_M2));
   const greenRef = new Map<Area, number | undefined>();
   for (const green of greens) {
     const flags = pins.map((pin) => ({ ref: pin.ref, distance: distanceToArea(pin.point, green.outer) })).filter((flag) => flag.distance <= PIN_REACH_M);
@@ -355,26 +374,47 @@ function inferHoles(areas: Area[], pins: { point: Point2D; ref: number }[], club
   const length = (group: TeeGroup, green: Area) => between(group.centre, green.centre);
   const playable = (group: TeeGroup, green: Area) => length(group, green) >= INFERRED_LENGTH_M.min && length(group, green) <= INFERRED_LENGTH_M.max;
 
-  for (const group of groups) {
-    const matching = greens.filter((green) => greenRef.get(green) === group.ref);
-    const [green] = matching;
-    if (group.ref === undefined || matching.length !== 1 || groups.filter((other) => other.ref === group.ref).length !== 1) continue;
-    if (playable(group, green!)) pair(group, green!);
+  const numbered = greens.filter((green) => greenRef.get(green) !== undefined);
+  for (const green of numbered) {
+    const ref = greenRef.get(green);
+    if (numbered.filter((other) => greenRef.get(other) === ref).length !== 1) continue;
+    // Every tee with the one green's number is that hole's, the forward tee a hundred metres up the fairway too.
+    const sharing = groups.filter((group) => group.ref === ref);
+    if (!sharing.length) continue;
+    const tees = sharing.flatMap((group) => group.tees);
+    const group: TeeGroup = { tees, centre: { x: tees.reduce((sum, tee) => sum + tee.centre.x, 0) / tees.length, y: tees.reduce((sum, tee) => sum + tee.centre.y, 0) / tees.length }, ref };
+    groups = [...groups.filter((other) => !sharing.includes(other)), group];
+    if (playable(group, green)) pair(group, green);
   }
+  // A course that numbers its greens numbers the ones that are holes: one without a number is for practice.
+  const candidates = numbered.length * 2 > greens.length ? numbered : greens;
 
-  const links = fairways
+  const placed = new Set<Area>();
+  for (const fairway of fairways) {
+    const tagged = pairs.filter((hole) => fairway.ref !== undefined && hole.group.ref === fairway.ref);
+    if (tagged.length !== 1) continue;
+    tagged[0]!.fairways.push(fairway);
+    placed.add(fairway);
+  }
+  // Likewise a course that numbers its fairways: one without a number may be the driving range, and shapes no hole's line.
+  const unnumbered = fairways.filter((fairway) => fairway.ref === undefined);
+  const sizes = new Map(fairways.map((fairway) => [fairway, polygonArea([solid(fairway.outer)])]));
+  const links = (unnumbered.length * 2 < fairways.length ? [] : fairways)
+    .filter((fairway) => !placed.has(fairway))
     .flatMap((fairway) =>
-      greens.flatMap((green) =>
+      candidates.flatMap((green) =>
         groups.flatMap((group) => {
           const toGreen = distanceToArea(green.centre, fairway.outer);
           const toTees = distanceToArea(group.centre, fairway.outer);
           const fits = toGreen <= FAIRWAY_REACH_M.green && toTees <= FAIRWAY_REACH_M.tee && playable(group, green) && liesBetween(fairway, group.centre, green.centre);
-          return fits ? [{ fairway, green, group, cost: toGreen + toTees }] : [];
+          return fits ? [{ fairway, green, group, size: sizes.get(fairway)!, short: length(group, green) <= INFERRED_LENGTH_M.par3, cost: toGreen + toTees }] : [];
         }),
       ),
     )
-    .sort((a, b) => a.cost - b.cost || byPosition(a.fairway.centre, b.fairway.centre) || byPosition(a.green.centre, b.green.centre) || byPosition(a.group.centre, b.group.centre));
-  const placed = new Set<Area>();
+    // The biggest fairway first. A hole's main fairway lies between its own tees and green and no others; the
+    // scrap of fairway before a green lies just as well between that green and the next hole's tee beside it,
+    // which is why a fairway takes tees and a green a full hole apart before any that are a pitch apart.
+    .sort((a, b) => b.size - a.size || Number(a.short) - Number(b.short) || a.cost - b.cost || byPosition(a.fairway.centre, b.fairway.centre) || byPosition(a.green.centre, b.green.centre) || byPosition(a.group.centre, b.group.centre));
   for (const { fairway, green, group } of links) {
     if (placed.has(fairway)) continue;
     if (!paired.has(group) && !paired.has(green)) pair(group, green);
@@ -384,8 +424,9 @@ function inferHoles(areas: Area[], pins: { point: Point2D; ref: number }[], club
     placed.add(fairway);
   }
 
+  const longest = fairways.length ? INFERRED_LENGTH_M.par3 : INFERRED_LENGTH_M.max;
   const bare = groups
-    .flatMap((group) => greens.filter((green) => playable(group, green)).map((green) => ({ group, green })))
+    .flatMap((group) => candidates.filter((green) => playable(group, green) && length(group, green) <= longest).map((green) => ({ group, green })))
     .sort((a, b) => length(a.group, a.green) - length(b.group, b.green) || byPosition(a.group.centre, b.group.centre) || byPosition(a.green.centre, b.green.centre));
   for (const { group, green } of bare) if (!paired.has(group) && !paired.has(green)) pair(group, green);
 
@@ -394,8 +435,16 @@ function inferHoles(areas: Area[], pins: { point: Point2D; ref: number }[], club
     // The back tee: holes are measured from it, and a mapped hole line starts there.
     const back = [...group.tees].sort((a, b) => between(b.centre, green.centre) - between(a.centre, green.centre))[0]!;
     const progress = (point: Point2D) => (point.x - back.centre.x) * (green.centre.x - back.centre.x) + (point.y - back.centre.y) * (green.centre.y - back.centre.y);
-    const through = played.map((fairway) => fairway.centre).filter((centre) => progress(centre) > 0 && progress(centre) < progress(green.centre));
-    const centreline = [back.centre, ...through.sort((a, b) => progress(a) - progress(b)), green.centre];
+    // The line bends through the middle of each fairway, the biggest first, unless that sends it somewhere a
+    // hole does not go: back past the tee or on past the green, far off the line a bigger fairway has already
+    // drawn, or on a detour no dogleg makes. Such a fairway is the hole's all the same, or its neighbour's.
+    let centreline = [back.centre, green.centre];
+    for (const { centre } of [...played].sort((a, b) => sizes.get(b)! - sizes.get(a)!)) {
+      if (progress(centre) <= 0 || progress(centre) >= progress(green.centre)) continue;
+      if (centreline.length > 2 && distanceToLine(centre, centreline) > SECOND_FAIRWAY_REACH_M) continue;
+      const bent = [...centreline, centre].sort((a, b) => progress(a) - progress(b));
+      if (lineLength(bent) <= between(back.centre, green.centre) * LONGEST_DETOUR) centreline = bent;
+    }
     const lengthM = lineLength(centreline);
     const draft: Draft = {
       ref: greenRef.get(green) ?? group.ref,
