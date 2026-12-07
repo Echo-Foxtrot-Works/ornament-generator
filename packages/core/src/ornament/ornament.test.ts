@@ -276,7 +276,7 @@ describe("planOrnament", () => {
     }, disc);
     expect(plan.pieces.map((candidate) => candidate.id)).toEqual(["back", "frame", "fairway"]);
     const fairway = plan.pieces[2]!;
-    expect(fairway.paints).toEqual([{ id: "pond", material: "pond", polygons: [expect.anything()] }]);
+    expect(fairway.paints).toEqual([{ id: "pond", material: "pond", polygons: [expect.anything()], name: "pond" }]);
     expect(polygonArea(fairway.paints[0]!.polygons)).toBeCloseTo(100, 3);
     expect(fairway.scores).toHaveLength(1);
     expect(length(fairway.scores[0]!)).toBeCloseTo(40, 3);

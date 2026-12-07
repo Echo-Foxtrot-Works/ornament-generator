@@ -30,6 +30,7 @@ A push to `main` deploys by itself: CI verifies, deploys to Cloudflare, smoke-te
 | Frame shapes, hanger, how layers stack and join, placement outlines | `packages/core/src/ornament/` |
 | The box a set is kept in: its size, finger joints, lid | `packages/core/src/box/`. What is drawn on the lid is the module's (`lid` in the contract; golf's is `compose/lid.ts`) |
 | SVG output, kerf, sheets, the export package | `packages/core/src/export/` |
+| The illustrated guide in a download: its layout and pictures | `packages/core/src/export/guide.ts`. Its sentences are the studio's, under `guide.` in the message files; how they reach it is `apps/generator/src/lib/studio/guide.ts` |
 | How pieces are packed onto sheets: the planner, the bounding-box packer, the check every layout must pass | `packages/core/src/export/sheet-nest/`; read `docs/nesting.md` first |
 | The nesting engine (sparrow, as WebAssembly) | `packages/nest-wasm/` is TopoStack's, copied as it is: change it there and copy it again |
 | Running a nesting search, and what the studio keeps of it | `apps/generator/src/lib/studio/nest.worker.ts`, `sheet-nesting.svelte.ts` |
