@@ -59,7 +59,7 @@ An audit against design.md on 2026-12-06 found eight rules the studio did not me
 - Course search ranks poorly for some names: "pebble" returns a road, "augusta national" returns other clubs first, and places that are not courses appear when they carry a course's holes. A reviewer who types a famous name may not find it.
 - With a real course loaded, the "Holes (invented course)" and "Seed (invented course)" controls stay on screen and do nothing.
 - The platform's automatic security review: its criteria are not published. The package calls one outside host, the course API.
-- A file opened in Atomm Studio or cut on a machine.
+- A file cut on a machine. One was opened in xTool Studio on 2026-12-06: Hole 1's cut file, with its circles written as arc commands (345 of them), pasted into an empty project. Studio drew every piece whole and round, and gave the selection as 10.521 × 3.806 in, which is the file's own extent with the arcs worked out (267.222 × 96.672 mm). Moving and rotating a part there, as the grouping spec asks, and the path Studio sends to the machine were not looked at.
 
 ## Listing
 
