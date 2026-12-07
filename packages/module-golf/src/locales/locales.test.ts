@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildFrame, DEFAULT_FRAME, defaultParams, frameContext, paramFields, PLATFORM_LOCALES, translateModule } from "@ornaments/core";
-import { BAD_COURSE_MESSAGE, GOLF_SOURCES, golfModule, HOLES_LEFT_OUT_MESSAGE, NO_HOLES_MESSAGE, OSM_ATTRIBUTION, proceduralCourse } from "../index.ts";
+import { BAD_COURSE_MESSAGE, GOLF_SOURCES, golfModule, HOLES_LEFT_OUT_MESSAGE, NO_HOLES_MESSAGE, NUMBERS_INFERRED_MESSAGE, OSM_ATTRIBUTION, proceduralCourse } from "../index.ts";
 
 const translated = PLATFORM_LOCALES.filter((locale) => locale !== "en");
 const placeholders = (message: string) => (message.match(/\{\w+\}/g) ?? []).sort().join(" ");
@@ -17,7 +17,7 @@ function shownStrings(): string[] {
   const frame = frameContext(buildFrame(DEFAULT_FRAME));
   const items = golfModule.items(course);
   const regions = items.flatMap((item) => golfModule.compose(course, item, values, frame).regions.map((region) => region.name));
-  return [...new Set([golfModule.name, ...fields, ...items.map((item) => item.message!.text), ...regions, OSM_ATTRIBUTION, NO_HOLES_MESSAGE, BAD_COURSE_MESSAGE, HOLES_LEFT_OUT_MESSAGE])];
+  return [...new Set([golfModule.name, ...fields, ...items.map((item) => item.message!.text), ...regions, OSM_ATTRIBUTION, NO_HOLES_MESSAGE, BAD_COURSE_MESSAGE, HOLES_LEFT_OUT_MESSAGE, NUMBERS_INFERRED_MESSAGE])];
 }
 
 describe("golf module translations", () => {

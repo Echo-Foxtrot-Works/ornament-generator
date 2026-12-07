@@ -15,6 +15,7 @@
   "OpenStreetMap has no hole-by-hole layout for this course yet. Try another course, or use an invented one.": "В OpenStreetMap пока нет схемы этого поля по лункам. Попробуйте другое поле или возьмите вымышленное.",
   "That is not a course this studio can load.": "Эта студия не может загрузить такое поле.",
   "This club has {count} holes mapped; the first {shown} are shown.": "У этого клуба на карте лунок: {count}; показаны первые {shown}.",
+  "OpenStreetMap has no hole numbers for this course, so they were worked out from where its tees and greens lie. They may not match the scorecard.": "В OpenStreetMap нет номеров лунок этого поля, поэтому они определены по расположению ти и гринов. Они могут не совпадать со счётной карточкой.",
   "Course layout © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).": "Схема поля © участники OpenStreetMap, доступна по лицензии Open Database License (openstreetmap.org/copyright).",
   "Caption band": "Полоса подписи",
   "Fairway": "Фервей",

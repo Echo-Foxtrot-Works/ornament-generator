@@ -15,6 +15,7 @@
   "OpenStreetMap has no hole-by-hole layout for this course yet. Try another course, or use an invented one.": "OpenStreetMap에 아직 이 코스의 홀별 레이아웃이 없습니다. 다른 코스를 찾아보거나 가상 코스를 사용하세요.",
   "That is not a course this studio can load.": "불러올 수 없는 코스입니다.",
   "This club has {count} holes mapped; the first {shown} are shown.": "이 클럽에는 홀 {count}개가 지도에 있으며, 처음 {shown}개만 표시됩니다.",
+  "OpenStreetMap has no hole numbers for this course, so they were worked out from where its tees and greens lie. They may not match the scorecard.": "OpenStreetMap에 이 코스의 홀 번호가 없어 티와 그린의 위치로 추정했습니다. 스코어카드와 다를 수 있습니다.",
   "Course layout © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).": "코스 레이아웃 © OpenStreetMap 기여자, Open Database License에 따라 제공(openstreetmap.org/copyright).",
   "Caption band": "캡션 띠",
   "Fairway": "페어웨이",
