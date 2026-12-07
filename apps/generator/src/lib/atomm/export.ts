@@ -1,9 +1,10 @@
 import { BOX_ITEM, ornamentSvg, safeName, type BoxPlan, type SetEntry } from "@ornaments/core";
 import type { ExportIntent } from "#lib/atomm/atomm-bridge.ts";
 import { t } from "#lib/i18n/i18n.ts";
-import type { StudioState } from "#lib/studio/studio.svelte.ts";
+import { zipBlob } from "#lib/studio/download.ts";
+import { safeFileName, type StudioState } from "#lib/studio/studio.svelte.ts";
 
-const MIME: Record<string, string> = { svg: "image/svg+xml", json: "application/json", txt: "text/plain" };
+const MIME = { svg: "image/svg+xml" };
 
 /** The name of the file Open in Studio sends: the selected ornament with all of its pieces, or the box with all of its panels. */
 export function studioFilename(studio: StudioState): string {
@@ -15,9 +16,14 @@ export function boxSvg(studio: StudioState, box: BoxPlan): string {
   return ornamentSvg(box, { kerfMm: studio.frame.kerfMm, credit: studio.attribution, wrapMm: studio.sheet.widthMm });
 }
 
-/** The files of a download, named flat: the platform takes a list of files, not folders. */
+/** The files of a download, as the Export view lists them: by the path each has inside the ZIP. */
 export function downloadFiles(studio: StudioState, entries?: readonly SetEntry[]): { filename: string; text: string }[] {
-  return studio.package(entries).map((file) => ({ filename: file.path.replaceAll("/", "-"), text: file.text }));
+  return studio.package(entries).map((file) => ({ filename: file.path, text: file.text }));
+}
+
+/** The name of the full set's ZIP, here and on the platform. */
+export function setFilename(studio: StudioState): string {
+  return `${safeFileName(studio.title)}-set.zip`;
 }
 
 /**
@@ -25,7 +31,9 @@ export function downloadFiles(studio: StudioState, entries?: readonly SetEntry[]
  * - Open in Studio: one SVG, the selected ornament, or the box when that is
  *   what the canvas shows. Studio is one job on one machine bed; a whole set
  *   on one canvas would be metres wide.
- * - Download: the full set, as the standalone ZIP holds it.
+ * - Download: the full set as one ZIP, the same one the standalone studio saves.
+ *   Handed over as a list, the platform zips the files itself: flat, so the
+ *   README's folders are not there, and named after the first file ("README.zip").
  */
 export function atommExport(studio: StudioState, intent: ExportIntent, box?: BoxPlan): AtommExportFile | AtommExportFile[] {
   const plan = studio.current;
@@ -37,5 +45,5 @@ export function atommExport(studio: StudioState, intent: ExportIntent, box?: Box
     return { filename: studioFilename(studio), blob: new Blob([boxSvg(studio, box)], { type: MIME.svg }) };
   }
   if (intent === "openInStudio") return { filename: studioFilename(studio), blob: new Blob([ornamentSvg(plan, { kerfMm: studio.frame.kerfMm, credit: studio.attribution })], { type: MIME.svg }) };
-  return downloadFiles(studio).map((file) => ({ filename: file.filename, blob: new Blob([file.text], { type: MIME[file.filename.split(".").pop() ?? ""] ?? "text/plain" }) }));
+  return { filename: setFilename(studio), blob: zipBlob(studio.package()) };
 }

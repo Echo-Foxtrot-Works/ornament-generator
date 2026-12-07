@@ -4,7 +4,7 @@
   import "#lib/atomm/atomm-design.css";
   import "#lib/studio/studio.css";
   import { connectAtomm } from "#lib/atomm/atomm-bridge.ts";
-  import { atommExport, boxSvg, downloadFiles, studioFilename } from "#lib/atomm/export.ts";
+  import { atommExport, boxSvg, downloadFiles, setFilename, studioFilename } from "#lib/atomm/export.ts";
   import { t, tm } from "#lib/i18n/i18n.ts";
   import Alert from "#lib/studio/Alert.svelte";
   import { download, svgBlob, zipBlob } from "#lib/studio/download.ts";
@@ -14,7 +14,7 @@
   import ParamCards from "#lib/studio/ParamCards.svelte";
   import Preview3D from "#lib/studio/Preview3D.svelte";
   import PropCard from "#lib/studio/PropCard.svelte";
-  import { safeFileName, StudioState } from "#lib/studio/studio.svelte.ts";
+  import { StudioState } from "#lib/studio/studio.svelte.ts";
   import Tips from "#lib/studio/Tips.svelte";
   import ZoomMenu from "#lib/studio/ZoomMenu.svelte";
 
@@ -308,7 +308,7 @@
   }
   function downloadSet() {
     if (!studio.settled) return;
-    download(`${safeFileName(studio.title)}-set.zip`, zipBlob(studio.package(entries)));
+    download(setFilename(studio), zipBlob(studio.package(entries)));
   }
 
   let tips: Tips;
