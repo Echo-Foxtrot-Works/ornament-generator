@@ -58,6 +58,8 @@ Live at **https://ornaments.echofoxtrot.works** since 2026-12-06: one Worker, `o
 
 A push to `main` deploys it. `.github/workflows/ci.yml` verifies the commit (lint, typecheck, tests, the public build, a dry run of the Worker, the Atomm build), then its `deploy` job builds the site, runs `wrangler deploy` with the wrangler the lockfile pins, and smoke-tests what is live with `scripts/verify-deployment.mjs`: the page answers, the API is routed to the Worker, and `/health` names the commit that was just deployed (CI passes it as the `DEPLOYMENT_COMMIT` variable; a new version takes a moment to reach every location, so the script waits for it). A pull request is verified and never deployed.
 
+The smoke test can only check what it can reach. Cloudflare's bot protection on this zone refuses GitHub's runners: every path answered 403 on the first deploy, while the same requests from a laptop answered 200. The script recognises that (Cloudflare's own marker on the answer, on every path) and reports it as a warning on the run, "Deployment not checked", instead of failing a deploy that worked and with it the Atomm package. To have the check really run from CI, let that caller through in the zone's security settings: turn off Bot Fight Mode, or add a WAF rule that skips it for the check's user agent, `ornament-generator-deploy-check`.
+
 The job runs in the GitHub environment `production`, which only `main` may use and which holds two secrets:
 
 | Secret | What it is |
