@@ -1,7 +1,14 @@
+import { offsetPolygons } from "../geometry/clip.ts";
+import { convexHull, polygonArea, polygonBounds, solid } from "../geometry/shapes.ts";
 import type { ItemRef } from "../module/contract.ts";
 import type { OrnamentPlan, PlanPiece } from "../ornament/stack.ts";
-import { cutBounds, pieceGroup } from "./ornament-svg.ts";
-import { creditElement, ENGRAVE_LINE, formatNumber, safeName, uniqueNames } from "./svg-primitives.ts";
+import type { Point2D, Polygon } from "../types.ts";
+import { pieceGroup } from "./ornament-svg.ts";
+import { nestJobKey, type NestMethod, type NestPart, type NestPlan, type NestSettings, type NestSheet } from "./sheet-nest/engine.ts";
+import { rectangleSheets } from "./sheet-nest/plan-sheets.ts";
+import { rigid, rotatedBounds, type RigidTransform } from "./sheet-nest/transform.ts";
+import { fitsSheet, verifySheets } from "./sheet-nest/verify.ts";
+import { creditElement, ENGRAVE_LINE, formatNumber, pathData, safeName, uniqueNames } from "./svg-primitives.ts";
 
 /** Something to lay out on sheets: an ornament of the set, or the set's box. */
 export interface SheetEntry {
@@ -10,6 +17,8 @@ export interface SheetEntry {
   /**
    * Pack each piece on its own instead of keeping those of one material in a
    * row: for a box, whose panels side by side would be wider than any sheet.
+   * Such a piece may also be turned a quarter to fit; an ornament's are only
+   * ever turned half a turn, so the grain runs the same way on every one.
    */
   separate?: boolean;
 }
@@ -48,11 +57,26 @@ export interface Sheet {
   /** True when a piece is bigger than the stock, so the sheet was enlarged to hold it. */
   oversized: boolean;
   pieceCount: number;
+  /** How the pieces were arranged: by the nesting search, or by their bounding boxes. */
+  method: NestMethod;
+  /** True when the arrangement is one a nesting search handed in, whatever it found. */
+  searched: boolean;
   svg: string;
+}
+
+/** One material's pieces as a nesting job: what a search is run on, and what its plan is matched to. */
+export interface SheetJob {
+  material: string;
+  /** A plan is used for this material only while it carries this key. */
+  jobKey: string;
+  settings: NestSettings;
+  parts: NestPart[];
 }
 
 const LABEL_HEIGHT_MM = 4;
 const STROKE_MM = 0.1;
+/** A set's pieces keep their grain; a box's panels are plain and may lie either way. */
+const TURNS = { kept: [0, 180], free: [0, 90, 180, 270] };
 
 // Seven-segment digits, in a box 0.5 wide and 1 tall: no font needed to mark which ornament a cluster belongs to.
 const SEGMENTS: Record<string, readonly [number, number, number, number]> = {
@@ -60,115 +84,163 @@ const SEGMENTS: Record<string, readonly [number, number, number, number]> = {
 };
 const DIGITS = ["abcdef", "bc", "abged", "abgcd", "fgbc", "afgcd", "afgedc", "abc", "abcdefg", "abfgcd"];
 
-/** A number scored in seven-segment digits, its top-left corner at (x, y). Returns the paths and the width used. */
-function scoredNumber(value: number, x: number, y: number, height: number): { svg: string; width: number } {
+/** A number in seven-segment digits, its top-left corner at the origin: the strokes to score and the width used. */
+function numberStrokes(value: number, height: number): { strokes: [Point2D, Point2D][]; width: number } {
   const advance = height * 0.8;
   const digits = [...String(value)];
-  const svg = digits.map((digit, position) => [...(DIGITS[Number(digit)] ?? "")].map((segment) => {
+  const strokes = digits.flatMap((digit, position) => [...(DIGITS[Number(digit)] ?? "")].map((segment): [Point2D, Point2D] => {
     const [x1, y1, x2, y2] = SEGMENTS[segment]!;
-    const left = x + position * advance;
-    return `<path d="M${formatNumber(left + x1 * height)} ${formatNumber(y + y1 * height)} L${formatNumber(left + x2 * height)} ${formatNumber(y + y2 * height)}" ${ENGRAVE_LINE} stroke-width="${STROKE_MM}"/>`;
-  }).join("")).join("");
-  return { svg, width: digits.length * advance - height * 0.3 };
+    const left = position * advance;
+    return [{ x: left + x1 * height, y: y1 * height }, { x: left + x2 * height, y: y2 * height }];
+  }));
+  return { strokes, width: digits.length * advance - height * 0.3 };
 }
 
-/** The pieces of one ornament that share a material, laid in a row: the unit that is packed onto a sheet. */
+const movedPolygon = (polygon: Polygon, move: (point: Point2D) => Point2D): Polygon => ({ outer: polygon.outer.map(move), holes: polygon.holes.map((hole) => hole.map(move)) });
+
+/** A piece with everything that is cut, scored or engraved on it moved. */
+function movedPiece(piece: PlanPiece, move: (point: Point2D) => Point2D): PlanPiece {
+  return { ...piece, polygons: piece.polygons.map((polygon) => movedPolygon(polygon, move)), fills: piece.fills.map((polygon) => movedPolygon(polygon, move)), scores: piece.scores.map((line) => line.map(move)) };
+}
+
+/**
+ * The pieces of one ornament that share a material, laid in a row: the unit
+ * that is placed on a sheet, and so one part to the nesting search. It is laid
+ * out about its own origin; `render` puts it where a placement says.
+ */
 interface Cluster {
-  width: number;
-  height: number;
+  part: NestPart;
   pieceCount: number;
   /** `names` hands out the ids of the sheet the cluster lands on. */
-  render(x: number, y: number, names: (name: string) => string): string;
+  render(placement: RigidTransform, names: (name: string) => string): string;
 }
 
 /** `owner` is the ornament's name in ids: its item id made safe, and unique within the set. */
-function cluster(owner: string, number: number, pieces: PlanPiece[], options: Required<Omit<SheetOptions, "credit">>): Cluster {
+function cluster(id: string, label: string, owner: string, number: number, pieces: PlanPiece[], turns: number[], options: Required<Omit<SheetOptions, "credit">>): Cluster {
   // Loose pieces of different ornaments look alike once cut, so each cluster of them carries its ornament's number.
-  const labelled = pieces.some((piece) => piece.kind === "loose");
-  const labelWidth = labelled ? scoredNumber(number, 0, 0, LABEL_HEIGHT_MM).width + options.gapMm : 0;
-  const boxes = pieces.map((piece) => cutBounds(piece, options.kerfMm));
-  const height = Math.max(labelled ? LABEL_HEIGHT_MM : 0, ...boxes.map((box) => box.maxY - box.minY));
-  const width = labelWidth + boxes.reduce((sum, box) => sum + box.maxX - box.minX, 0) + options.gapMm * (pieces.length - 1);
+  const mark = pieces.some((piece) => piece.kind === "loose") ? numberStrokes(number, LABEL_HEIGHT_MM) : undefined;
+  // What the laser's cut takes up: each outline grown by half the kerf.
+  const cuts = pieces.map((piece) => offsetPolygons(piece.polygons, options.kerfMm / 2, "miter"));
+  let cursor = mark ? mark.width + options.gapMm : 0;
+  const offsets = cuts.map((cut) => {
+    const box = polygonBounds(cut);
+    const offset = { x: cursor - box.minX, y: -box.minY };
+    cursor += box.maxX - box.minX + options.gapMm;
+    return offset;
+  });
+  // The search is given the hull. Jagua-rs takes one polygon per part and no holes, and these
+  // parts are near enough convex (a disc, a plate, a row of small pieces) for it to cost little.
+  const outline = convexHull([
+    ...(mark ? [{ x: 0, y: 0 }, { x: mark.width, y: 0 }, { x: mark.width, y: LABEL_HEIGHT_MM }, { x: 0, y: LABEL_HEIGHT_MM }] : []),
+    ...cuts.flatMap((cut, index) => cut.flatMap((polygon) => polygon.outer.map((point) => ({ x: point.x + offsets[index]!.x, y: point.y + offsets[index]!.y })))),
+  ]);
   return {
-    width,
-    height,
+    part: { id, label, outline, areaMm2: polygonArea([solid(outline)]), orientationsDeg: turns },
     pieceCount: pieces.length,
-    render: (x, y, names) => {
+    render: (placement, names) => {
+      const place = rigid(placement);
       // Asked for first, as it is written first: ids are handed out in the order of the file.
-      const label = labelled ? `<g id="${names(`${owner}-${safeName(pieces[0]!.material, "material")}-label`)}">${scoredNumber(number, x, y, LABEL_HEIGHT_MM).svg}</g>` : "";
-      let cursor = x + labelWidth;
-      const groups = pieces.map((piece, index) => {
-        const box = boxes[index]!;
-        const group = pieceGroup(piece, options.kerfMm, cursor - box.minX, y - box.minY, `${owner}-`, names);
-        cursor += box.maxX - box.minX + options.gapMm;
-        return group;
-      });
-      return label + groups.join("");
+      const number = mark ? `<g id="${names(`${owner}-${safeName(pieces[0]!.material, "material")}-label`)}">${mark.strokes.map((stroke) => `<path d="${pathData(stroke.map(place))}" ${ENGRAVE_LINE} stroke-width="${STROKE_MM}"/>`).join("")}</g>` : "";
+      // Coordinates stay absolute, with no transform on the group, so an importer cannot misplace a turned piece.
+      const groups = pieces.map((piece, index) => pieceGroup(movedPiece(piece, (point) => place({ x: point.x + offsets[index]!.x, y: point.y + offsets[index]!.y })), options.kerfMm, 0, 0, `${owner}-`, names));
+      return number + groups.join("");
     },
   };
 }
 
+interface MaterialJob extends SheetJob {
+  clusters: Map<string, Cluster>;
+  /** Clusters no sheet of this stock can hold: each gets an enlarged sheet to itself. */
+  oversized: Cluster[];
+}
+
+function materialJobs(entries: readonly SheetEntry[], sheetOptions: SheetOptions): MaterialJob[] {
+  const options = { marginMm: 3, gapMm: 2, ...sheetOptions };
+  const settings: NestSettings = { sheetWidthMm: options.sheetWidthMm, sheetHeightMm: options.sheetHeightMm, marginMm: options.marginMm, spacingMm: options.gapMm, seed: 1 };
+  // Names are made unique once for the set, in its own order, so a piece is called the same on every sheet
+  // and two ornaments whose ids read alike once made safe (or not at all: "ornament") stay apart.
+  const ownerNames = uniqueNames();
+  const owners = entries.map((entry) => ownerNames(safeName(entry.item.id)));
+  const materials = [...new Set(entries.flatMap((entry) => entry.plan.pieces.filter((piece) => piece.polygons.length).map((piece) => piece.material)))];
+
+  return materials.map((material) => {
+    const all = entries.flatMap((entry, index) => {
+      const pieces = entry.plan.pieces.filter((piece) => piece.material === material && piece.polygons.length);
+      const groups = entry.separate ? pieces.map((piece) => [piece]) : pieces.length ? [pieces] : [];
+      return groups.map((group, position) => cluster(`${owners[index]!}/${position + 1}`, `${entry.item.label}: ${group.map((piece) => piece.name).join(", ")}`, owners[index]!, index + 1, group, entry.separate ? TURNS.free : TURNS.kept, options));
+    });
+    const fitting = all.filter((unit) => fitsSheet(unit.part, settings));
+    const parts = fitting.map((unit) => unit.part);
+    return { material, settings, parts, jobKey: nestJobKey(parts, settings, material), clusters: new Map(fitting.map((unit) => [unit.part.id, unit])), oversized: all.filter((unit) => !fitting.includes(unit)) };
+  });
+}
+
+/**
+ * The set as nesting jobs, one per material. A search (`planSheets`) run on a
+ * job gives a `NestPlan`; handed to `materialSheets`, it is what that
+ * material's sheets are drawn from, for as long as the pieces and the stock
+ * are the ones it was made for.
+ */
+export function sheetJobs(entries: readonly SheetEntry[], sheetOptions: SheetOptions): SheetJob[] {
+  return materialJobs(entries, sheetOptions).filter((job) => job.parts.length).map(({ material, jobKey, settings, parts }) => ({ material, jobKey, settings, parts }));
+}
+
+/** Whether any piece is larger than the stock inside its margin, whichever way it may be turned: it would get an enlarged sheet. */
+export function exceedsSheet(entries: readonly SheetEntry[], sheetOptions: SheetOptions): boolean {
+  return materialJobs(entries, sheetOptions).some((job) => job.oversized.length > 0);
+}
+
 /**
  * Every piece of a set, sorted onto sheets by material, so each colour of
- * stock is cut once for the whole set. Packing is by rows, tallest first:
- * simple, and close to tight for pieces that are mostly round.
+ * stock is cut, or stained, once for the whole set.
+ *
+ * Without a plan the pieces are packed by their bounding boxes, largest
+ * first: instant, and close to tight for plates. With the plan of a nesting
+ * search for a material (see `sheetJobs`), its sheets are drawn from that. A
+ * plan made for other pieces or another stock size is ignored, and one that
+ * does not pass `verifySheets` is too.
  *
  * On a sheet, as in `ornamentSvg`, engraving comes before cutting within each
  * piece rather than across the file: a piece stays one root group, and cutting
  * one piece free does not move its neighbours.
  */
-export function materialSheets(entries: readonly SheetEntry[], sheetOptions: SheetOptions): Sheet[] {
-  const options = { marginMm: 3, gapMm: 2, ...sheetOptions };
-  const innerWidth = options.sheetWidthMm - 2 * options.marginMm;
-  const innerHeight = options.sheetHeightMm - 2 * options.marginMm;
-  // Names are made unique once for the set, in its own order, so a piece is called the same on every sheet
-  // and two ornaments whose ids read alike once made safe (or not at all: "ornament") stay apart.
-  const ownerNames = uniqueNames();
-  const owners = entries.map((entry) => ownerNames(safeName(entry.item.id)));
+export function materialSheets(entries: readonly SheetEntry[], sheetOptions: SheetOptions, plans: readonly NestPlan[] = []): Sheet[] {
   const fileNames = uniqueNames();
-  const materials = [...new Set(entries.flatMap((entry) => entry.plan.pieces.filter((piece) => piece.polygons.length).map((piece) => piece.material)))];
-
-  return materials.flatMap((material) => {
+  return materialJobs(entries, sheetOptions).flatMap((job) => {
+    const { material, settings } = job;
     const fileStem = fileNames(safeName(material, "material"));
-    const clusters = entries
-      .map((entry, index) => ({ owner: owners[index]!, number: index + 1, separate: entry.separate === true, pieces: entry.plan.pieces.filter((piece) => piece.material === material && piece.polygons.length) }))
-      .flatMap((group) => (group.separate ? group.pieces.map((piece) => ({ ...group, pieces: [piece] })) : [group]))
-      .filter((group) => group.pieces.length)
-      .map((group) => cluster(group.owner, group.number, group.pieces, options))
-      .sort((left, right) => right.height - left.height);
+    const plan = plans.find((candidate) => candidate.jobKey === job.jobKey && !verifySheets(job.parts, candidate.sheets, settings).length);
+    const layout: readonly NestSheet[] = plan?.sheets ?? (job.parts.length ? rectangleSheets(job.parts, settings) : []);
+    const order = new Map(job.parts.map((part, index) => [part.id, index]));
 
-    const sheets: { content: string[]; names: (name: string) => string; pieceCount: number; width: number; height: number; oversized: boolean }[] = [];
-    let x = 0;
-    let y = 0;
-    let rowHeight = 0;
-    const newSheet = () => {
-      sheets.push({ content: [], names: uniqueNames(), pieceCount: 0, width: options.sheetWidthMm, height: options.sheetHeightMm, oversized: false });
-      x = 0;
-      y = 0;
-      rowHeight = 0;
-    };
-    for (const unit of clusters) {
-      if (!sheets.length) newSheet();
-      if (x > 0 && x + unit.width > innerWidth) {
-        x = 0;
-        y += rowHeight + options.gapMm;
-        rowHeight = 0;
-      }
-      if ((x > 0 || y > 0) && y + unit.height > innerHeight) newSheet();
-      const sheet = sheets.at(-1)!;
-      // Only a piece alone at the start of a sheet can still not fit: the stock is too small for it.
-      if (unit.width > innerWidth || unit.height > innerHeight) {
-        sheet.oversized = true;
-        sheet.width = Math.max(sheet.width, unit.width + 2 * options.marginMm);
-        sheet.height = Math.max(sheet.height, y + unit.height + 2 * options.marginMm);
-      }
-      sheet.content.push(unit.render(options.marginMm + x, options.marginMm + y, sheet.names));
-      sheet.pieceCount += unit.pieceCount;
-      x += unit.width + options.gapMm;
-      rowHeight = Math.max(rowHeight, unit.height);
-    }
+    const drawn = layout.map((sheet) => {
+      const names = uniqueNames();
+      // In the set's order, whatever order the search placed them in: the same set always gives the same file.
+      const placements = [...sheet.placements].sort((left, right) => order.get(left.partId)! - order.get(right.partId)!);
+      const units = placements.map((placement) => ({ unit: job.clusters.get(placement.partId)!, placement }));
+      return {
+        width: settings.sheetWidthMm,
+        height: settings.sheetHeightMm,
+        oversized: false,
+        method: sheet.method,
+        pieceCount: units.reduce((sum, { unit }) => sum + unit.pieceCount, 0),
+        content: units.map(({ unit, placement }) => unit.render({ rotationDeg: placement.rotationDeg, x: placement.xMm, y: placement.yMm }, names)).join(""),
+      };
+    });
+    // The stock is too small for these: each is drawn alone, on a sheet as large as it needs.
+    const enlarged = job.oversized.map((unit) => {
+      const bounds = rotatedBounds(unit.part.outline, 0);
+      return {
+        width: Math.max(settings.sheetWidthMm, bounds.maxX - bounds.minX + 2 * settings.marginMm),
+        height: Math.max(settings.sheetHeightMm, bounds.maxY - bounds.minY + 2 * settings.marginMm),
+        oversized: true,
+        method: "rectangles" as const,
+        pieceCount: unit.pieceCount,
+        content: unit.render({ rotationDeg: 0, x: settings.marginMm - bounds.minX, y: settings.marginMm - bounds.minY }, uniqueNames()),
+      };
+    });
 
-    return sheets.map((sheet, index): Sheet => ({
+    return [...drawn, ...enlarged].map((sheet, index): Sheet => ({
       material,
       index: index + 1,
       // The sheet number comes last, so two stems can never spell one file between them.
@@ -177,7 +249,9 @@ export function materialSheets(entries: readonly SheetEntry[], sheetOptions: She
       heightMm: sheet.height,
       oversized: sheet.oversized,
       pieceCount: sheet.pieceCount,
-      svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${formatNumber(sheet.width)}mm" height="${formatNumber(sheet.height)}mm" viewBox="0 0 ${formatNumber(sheet.width)} ${formatNumber(sheet.height)}">${creditElement(sheetOptions.credit)}${sheet.content.join("")}</svg>`,
+      method: sheet.method,
+      searched: plan !== undefined && !sheet.oversized,
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${formatNumber(sheet.width)}mm" height="${formatNumber(sheet.height)}mm" viewBox="0 0 ${formatNumber(sheet.width)} ${formatNumber(sheet.height)}">${creditElement(sheetOptions.credit)}${sheet.content}</svg>`,
     }));
   });
 }

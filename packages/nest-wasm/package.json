@@ -1,0 +1,20 @@
+{
+  "name": "@ornaments/nest-wasm",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Strip packing for sheet nesting: the sparrow heuristic (MIT) and jagua-rs (MPL-2.0), unmodified, compiled to WebAssembly. The crate and its committed build output in pkg/ are TopoStack's, copied as they are, so app builds need no Rust toolchain.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./wasm": "./pkg/topostack_nest_wasm_bg.wasm"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node scripts/build.mjs --check && vitest run"
+  },
+  "sideEffects": false,
+  "devDependencies": {
+    "@ornaments/core": "*"
+  }
+}

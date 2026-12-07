@@ -47,6 +47,15 @@ export function packageNotice(name, modules = join(root, "node_modules")) {
   return { title: `${name} ${manifest.version}`, licence: String(manifest.license ?? "see below"), text };
 }
 
+/**
+ * The sheet-nesting engine: sparrow and jagua-rs, compiled to WebAssembly with the crates they
+ * depend on. It is no npm package, so its notices come from the file cargo-about wrote beside it.
+ */
+export function nestEngineNotice() {
+  const text = readFileSync(join(root, "packages/nest-wasm/THIRD_PARTY_LICENSES.md"), "utf8").trim();
+  return { title: "sparrow and jagua-rs (the sheet-nesting engine, as WebAssembly)", licence: "MIT, MPL-2.0 and the licences of the crates compiled in", text };
+}
+
 export function licencesText(notices) {
   const rule = "=".repeat(78);
   return [
@@ -66,7 +75,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(1);
   }
   const lora = { title: "Lora (glyph outlines for the captions)", licence: "OFL-1.1", text: readFileSync(join(root, "packages/core/src/text/lora/OFL.txt"), "utf8").trim() };
-  const notices = [...BUNDLED.map((name) => packageNotice(name)), lora];
+  const notices = [...BUNDLED.map((name) => packageNotice(name)), nestEngineNotice(), lora];
   writeFileSync(join(dist, "licenses.txt"), licencesText(notices));
   console.log(`Licences: wrote dist/licenses.txt for ${notices.length} works.`);
 }

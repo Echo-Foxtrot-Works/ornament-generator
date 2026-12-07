@@ -36,6 +36,8 @@
   .prop-card-body > .alert { margin: 0 var(--space-200) var(--space-100); }
   /* Prose in a card: what the Files card says about the export. */
   .card-note { margin: 0; padding: var(--space-100) var(--space-200); color: var(--color-text-secondary); overflow-wrap: anywhere; }
+  /* A button that acts on the card's settings, such as nesting the sheets: full width, in line with the rows. */
+  .card-action { padding: var(--space-50) var(--space-200) var(--space-150); }
   .legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-75); color: var(--color-text-primary); }
   .legend i { width: 12px; height: 12px; border-radius: var(--radius-small); }
   /* A cut or a score is a line, an engraving a filled area: the swatches say so, since score and engrave share a colour. */

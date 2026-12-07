@@ -6,9 +6,22 @@
   import NumberField from "#lib/studio/NumberField.svelte";
   import { PALETTES } from "#lib/studio/palette.ts";
   import PropCard from "#lib/studio/PropCard.svelte";
+  import type { SheetNesting } from "#lib/studio/sheet-nesting.svelte.ts";
   import { SHEET_LIMITS, type StudioState } from "#lib/studio/studio.svelte.ts";
 
-  let { studio, box, sheetCount, oversized, boxOversized }: { studio: StudioState; box: BoxPlan | undefined; sheetCount: number | undefined; oversized: boolean; boxOversized: boolean } = $props();
+  let { studio, box, sheetCount, oversized, boxOversized, nesting, nested, canNest, onnest }: {
+    studio: StudioState;
+    box: BoxPlan | undefined;
+    sheetCount: number | undefined;
+    oversized: boolean;
+    boxOversized: boolean;
+    /** The nesting search for the set's sheets. */
+    nesting: SheetNesting;
+    /** The sheets counted here are the ones the search found. */
+    nested: boolean;
+    canNest: boolean;
+    onnest: () => void;
+  } = $props();
 
   const MM_PER_IN = 25.4;
   /** A length as it is shown, in the unit chosen: whole millimetres, or inches to a tenth. */
@@ -84,6 +97,16 @@
   <div class="field-row"><span class="field-label">{t("field.ornaments")}</span><span class="value">{studio.items.length}</span></div>
   <div class="field-row"><span class="field-label">{t("field.sheets")}</span><span class="value">{sheetCount ?? "…"}</span></div>
   {#if oversized}<Alert kind="warning">{t("field.oversized")}</Alert>{/if}
+  <!-- Until a search has run the pieces are packed by their bounding boxes. Nesting is asked for: it takes a while, and any change to the set undoes it. -->
+  {#if nesting.status === "running"}
+    <p class="card-note" role="status">{t("nest.running", { current: nesting.current, total: nesting.total })}</p>
+    <div class="card-action"><button type="button" class="btn btn-secondary btn-block" onclick={() => nesting.stop()}>{t("nest.stop")}</button></div>
+  {:else}
+    <p class="card-note" role="status">{nested ? t("nest.done") : t("nest.hint")}</p>
+    {#if !nested}<div class="card-action"><button type="button" class="btn btn-secondary btn-block" disabled={!canNest} onclick={onnest}>{t("nest.start")}</button></div>{/if}
+  {/if}
+  {#if nesting.status === "error"}<Alert kind="error">{t("nest.failed")}</Alert>{/if}
+  {#if nesting.fallback && nesting.status !== "idle"}<Alert kind="warning">{t("nest.fallback")}</Alert>{/if}
 </PropCard>
 
 <!-- The box the set is kept in. Core sizes it to the set; the one choice is whether to cut it. -->

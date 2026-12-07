@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // wasm-bindgen's loader is written against the web's types (Response, WebAssembly); the tests read the file with Node.
+    "lib": ["ES2022", "DOM"],
+    "types": ["node"]
+  },
+  "include": ["src", "pkg/*.d.ts", "vitest.config.ts"]
+}

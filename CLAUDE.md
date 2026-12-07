@@ -30,6 +30,9 @@ A push to `main` deploys by itself: CI verifies, deploys to Cloudflare, smoke-te
 | Frame shapes, hanger, how layers stack and join, placement outlines | `packages/core/src/ornament/` |
 | The box a set is kept in: its size, finger joints, lid | `packages/core/src/box/`. What is drawn on the lid is the module's (`lid` in the contract; golf's is `compose/lid.ts`) |
 | SVG output, kerf, sheets, the export package | `packages/core/src/export/` |
+| How pieces are packed onto sheets: the planner, the bounding-box packer, the check every layout must pass | `packages/core/src/export/sheet-nest/`; read `docs/nesting.md` first |
+| The nesting engine (sparrow, as WebAssembly) | `packages/nest-wasm/` is TopoStack's, copied as it is: change it there and copy it again |
+| Running a nesting search, and what the studio keeps of it | `apps/generator/src/lib/studio/nest.worker.ts`, `sheet-nesting.svelte.ts` |
 | Captions: the typeface, measuring, outlining | `packages/core/src/text/`. Exports never contain live `<text>`; a test enforces it |
 | The studio's words, language detection | `apps/generator/src/lib/i18n/` |
 | A module's words in other languages | the module's `src/locales/`, keyed by the English text |
@@ -53,6 +56,7 @@ Enforced: `npm run lint` or `npm test` fails if you break one.
 - Packages are pure: no Svelte, three.js, SvelteKit or platform imports, and no `window`, `document`, `fetch`, storage or sockets. A module reaches the network only through the `DataIO` passed to `resolve`. (lint)
 - Core never imports a module. Modules import core. The app imports both. (lint)
 - Only `packages/core/src/geometry/` imports `clipper-lib`; only `scene3d.ts` imports three.js; only `lib/studio/io.ts` calls `fetch`. (lint)
+- Only `lib/studio/nest.worker.ts` imports `@ornaments/nest-wasm`, so the engine is never in the page's own bundle. (lint)
 - Inside the generator, import across folders as `#lib/<folder>/<file>.ts`, never with `../`. (lint)
 - Colours in the studio's own styles come only through `--color-*` tokens. (`scripts/studio-style.test.mjs`)
 - A new or changed string needs all 17 other language files updated in the same change. (catalogue tests)

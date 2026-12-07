@@ -1,4 +1,4 @@
-import { boxContents, boxLayout, buildFrame, createProjectConfig, DEFAULT_BOX, DEFAULT_FRAME, defaultParams, exportPackage, frameContext, paramFields, planBox, planOrnament, safeName, type BoxConfigV1, type BoxPlan, type FrameConfigV1, type ItemRef, type LookupField, type LookupOption, type OrnamentPlan, type PackageFile, type ParamValues, type SetEntry } from "@ornaments/core";
+import { boxContents, boxLayout, buildFrame, createProjectConfig, DEFAULT_BOX, DEFAULT_FRAME, defaultParams, exportPackage, frameContext, paramFields, planBox, planOrnament, safeName, type BoxConfigV1, type BoxPlan, type FrameConfigV1, type ItemRef, type LookupField, type LookupOption, type NestPlan, type OrnamentPlan, type PackageFile, type ParamValues, type SetEntry } from "@ornaments/core";
 import { registry } from "#lib/modules.ts";
 import { io } from "#lib/studio/io.ts";
 import { PALETTES } from "#lib/studio/palette.ts";
@@ -260,10 +260,11 @@ export class StudioState {
   }
 
   /** The files of a full-set download. */
-  package(entries: readonly SetEntry[] = this.entries()): PackageFile[] {
+  package(entries: readonly SetEntry[] = this.entries(), nestPlans: readonly NestPlan[] = []): PackageFile[] {
     const box = this.planBox(entries);
     return exportPackage(entries, {
       ...(box ? { box } : {}),
+      nestPlans,
       title: this.title,
       kerfMm: this.frame.kerfMm,
       sheetWidthMm: this.sheet.widthMm,

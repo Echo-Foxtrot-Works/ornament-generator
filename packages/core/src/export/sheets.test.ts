@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { circle, solid } from "../geometry/shapes.ts";
+import { circle, rectangle, solid } from "../geometry/shapes.ts";
 import type { OrnamentDesign } from "../module/contract.ts";
-import { planOrnament } from "../ornament/stack.ts";
+import { planOrnament, type PlanPiece } from "../ornament/stack.ts";
 import { createProjectConfig, DEFAULT_FRAME, type FrameConfigV1 } from "../project/config.ts";
 import { exportPackage } from "./package.ts";
-import { materialSheets, type SetEntry } from "./sheets.ts";
+import { planSheets } from "./sheet-nest/plan-sheets.ts";
+import { rectangleEngine } from "./sheet-nest/rectangles.ts";
+import { materialSheets, sheetJobs, type SetEntry } from "./sheets.ts";
 
 const frame: FrameConfigV1 = { ...DEFAULT_FRAME, shape: "disc", sizeMm: 60 };
 
@@ -107,6 +109,89 @@ describe("names that read alike once made safe", () => {
     expect(ids(sheets[2]!.svg).sort()).toEqual(["hole-1-2-a", "hole-1-a", "ornament-2-a", "ornament-a"]);
     // Asked twice, the same answer.
     expect(materialSheets(alike, stock).map((sheet) => sheet.svg)).toEqual(sheets.map((sheet) => sheet.svg));
+  });
+});
+
+describe("sheets drawn from a nesting plan", () => {
+  const coordinates = (svg: string) => [...svg.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map(([, x, y]) => ({ x: Number(x), y: Number(y) }));
+  const jobs = sheetJobs(entries, stock);
+  const backs = jobs.find((job) => job.material === "back")!;
+
+  it("makes one job per material, with a part for each ornament's pieces of it", () => {
+    expect(jobs.map((job) => `${job.material}: ${job.parts.length}`)).toEqual(["back: 12", "frame: 12", "water: 12", "sand: 12"]);
+    expect(backs.parts[6]!.id).toBe("hole-7/1");
+    expect(backs.parts.every((part) => part.orientationsDeg.join() === "0,180")).toBe(true);
+    // Asked again, the same key; for other stock, another.
+    expect(sheetJobs(entries, stock).map((job) => job.jobKey)).toEqual(jobs.map((job) => job.jobKey));
+    expect(sheetJobs(entries, { ...stock, sheetWidthMm: 301 })[0]!.jobKey).not.toBe(jobs[0]!.jobKey);
+  });
+
+  it("is packed by bounding boxes until a plan is handed in", () => {
+    const sheets = materialSheets(entries, stock);
+    expect(sheets.every((sheet) => !sheet.searched && sheet.method === "rectangles")).toBe(true);
+  });
+
+  it("draws a material's sheets from its plan, pieces turned as the plan turns them", () => {
+    // Every other back plate turned half a turn, on a grid of four across and two down.
+    const placements = backs.parts.map((part, index) => {
+      const turned = index % 2 === 1;
+      const xs = part.outline.map((point) => point.x);
+      const ys = part.outline.map((point) => point.y);
+      const left = 3 + (index % 4) * 70;
+      const top = 3 + (Math.floor(index / 4) % 2) * 80;
+      return { sheet: Math.floor(index / 8), partId: part.id, rotationDeg: turned ? 180 : 0, xMm: turned ? left + Math.max(...xs) : left - Math.min(...xs), yMm: turned ? top + Math.max(...ys) : top - Math.min(...ys) };
+    });
+    const plan = {
+      jobKey: backs.jobKey,
+      engine: { name: "sparrow" as const },
+      final: true,
+      elapsedMs: 1,
+      sheets: [0, 1].map((sheet) => ({ method: "sparrow" as const, usedWidthMm: 290, placements: placements.filter((placement) => placement.sheet === sheet).map(({ partId, rotationDeg, xMm, yMm }) => ({ partId, rotationDeg, xMm, yMm })) })),
+    };
+    const sheets = materialSheets(entries, stock, [plan]);
+    const drawn = sheets.filter((sheet) => sheet.material === "back");
+    expect(drawn.map((sheet) => [sheet.pieceCount, sheet.searched, sheet.method])).toEqual([[8, true, "sparrow"], [4, true, "sparrow"]]);
+    for (const sheet of drawn) {
+      for (const point of coordinates(sheet.svg)) {
+        expect(point.x).toBeGreaterThanOrEqual(2.999);
+        expect(point.x).toBeLessThanOrEqual(297.001);
+        expect(point.y).toBeGreaterThanOrEqual(2.999);
+        expect(point.y).toBeLessThanOrEqual(197.001);
+      }
+    }
+    // The pieces come in the set's order whatever the plan's, and the other materials are untouched.
+    expect(ids(drawn[0]!.svg)).toEqual(Array.from({ length: 8 }, (_, index) => `hole-${index + 1}-back`));
+    expect(sheets.filter((sheet) => sheet.material !== "back").every((sheet) => !sheet.searched)).toBe(true);
+    expect(drawn[0]!.svg).not.toBe(materialSheets(entries, stock).find((sheet) => sheet.material === "back")!.svg);
+    expect(exportPackage(entries, { ...stock, title: "Pine", nestPlans: [plan] })[0]!.text).toContain("Nested with sparrow");
+    expect(exportPackage(entries, { ...stock, title: "Pine" })[0]!.text).not.toContain("Nested with sparrow");
+  });
+
+  it("uses what a search returns", async () => {
+    const plans = await Promise.all(jobs.map((job) => planSheets(job.parts, job.settings, { engine: rectangleEngine, budgetMs: 10, scope: job.material })));
+    const sheets = materialSheets(entries, stock, plans);
+    expect(sheets.every((sheet) => sheet.searched)).toBe(true);
+    expect(sheets.reduce((sum, sheet) => sum + sheet.pieceCount, 0)).toBe(12 * 5);
+  });
+
+  it("ignores a plan made for other stock, and one whose pieces overlap", async () => {
+    const other = sheetJobs(entries, { ...stock, sheetWidthMm: 400 }).find((job) => job.material === "back")!;
+    const stale = await planSheets(other.parts, other.settings, { engine: rectangleEngine, budgetMs: 10, scope: "back" });
+    expect(materialSheets(entries, stock, [stale]).some((sheet) => sheet.searched)).toBe(false);
+    const heaped = { jobKey: backs.jobKey, engine: { name: "sparrow" as const }, final: true, elapsedMs: 1, sheets: [{ method: "sparrow" as const, usedWidthMm: 100, placements: backs.parts.map((part) => ({ partId: part.id, rotationDeg: 0, xMm: 50, yMm: 50 })) }] };
+    expect(materialSheets(entries, stock, [heaped]).map((sheet) => sheet.svg)).toEqual(materialSheets(entries, stock).map((sheet) => sheet.svg));
+  });
+
+  it("turns a box panel a quarter when that is the only way it fits, and never an ornament's piece", () => {
+    const panel: PlanPiece = { id: "wall", name: "Wall", layer: "frame", kind: "plate", material: "frame", polygons: [solid(rectangle(0, 0, 250, 40))], scores: [], fills: [], texts: [], paints: [] };
+    const tall = { ...stock, sheetWidthMm: 100, sheetHeightMm: 300 };
+    const [box] = materialSheets([{ item: { id: "box", label: "Box" }, plan: { pieces: [panel] }, separate: true }], tall);
+    expect(box!.oversized).toBe(false);
+    const xs = coordinates(box!.svg).map((point) => point.x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(40 + stock.kerfMm, 2);
+    const [kept] = materialSheets([{ item: { id: "hole-1", label: "Hole 1" }, plan: { pieces: [panel] } }], tall);
+    expect(kept!.oversized).toBe(true);
+    expect(kept!.widthMm).toBeGreaterThan(250);
   });
 });
 
