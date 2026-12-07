@@ -87,19 +87,32 @@ function expectSound(model: HoleModel, sizeMm: number, shape: FrameShape, where:
   // On a round ornament it is wider than the body it lies on.
   if (ROUND.includes(shape)) expect(polygonArea(clipPolygons(plaque[0]!.polygons, plan.frame.silhouette, "difference")), where).toBeGreaterThan(1);
 
+  // The number that pairs the two plates: all of it on each, and on nothing else. On the back plate it is
+  // under the frame plate, and on the frame plate under the plaque, so nothing shows it once they are glued.
+  const mark = evenOddPolygons(design.engravings.find((engraving) => engraving.id === "mark-frame")!.paths);
+  expect(design.engravings.find((engraving) => engraving.id === "mark-back"), where).toMatchObject({ layer: "back", kind: "fill" });
+  expect(polygonArea(mark), where).toBeGreaterThan(0.5);
+  expect(polygonArea(back!.fills) / polygonArea(mark), where).toBeCloseTo(1, 3);
+  expect(polygonArea(clipPolygons(frame!.fills, mark, "intersection")) / polygonArea(mark), where).toBeCloseTo(1, 3);
+  expect(polygonArea(clipPolygons(mark, frame!.polygons, "difference")), where).toBeLessThan(1e-3);
+  expect(polygonArea(clipPolygons(mark, plaque[0]!.polygons, "difference")), where).toBeLessThan(1e-3);
+  expect(fairway.flatMap((piece) => piece.fills), where).toEqual([]);
+  /** What is engraved on the frame plate to be read: everything but that number. */
+  const shownFills = clipPolygons(frame!.fills, mark, "difference");
+
   // The details: along the top of the ring on a round ornament, in a line on the panel on any other. On the frame plate either way, all of it.
   const details = `Pine Hollow · Par ${model.par}${model.yards ? ` · ${model.yards} yds` : ""}`;
   const curved = design.engravings.find((engraving) => engraving.id === "details");
   if (ROUND.includes(shape)) {
     expect(design.texts, where).toEqual([]);
     expect(curved, where).toMatchObject({ layer: "frame", kind: "fill" });
-    expect(polygonArea(frame!.fills) / polygonArea(evenOddPolygons(curved!.paths)), where).toBeCloseTo(1, 3);
-    expect(polygonArea(clipPolygons(frame!.fills, plan.frame.ring, "difference")), where).toBeLessThan(1e-3);
+    expect(polygonArea(shownFills) / polygonArea(evenOddPolygons(curved!.paths)), where).toBeCloseTo(1, 3);
+    expect(polygonArea(clipPolygons(shownFills, plan.frame.ring, "difference")), where).toBeLessThan(1e-3);
   } else {
     expect(curved, where).toBeUndefined();
     expect(frame!.texts.map((text) => `${text.text}:${text.clipped}`), where).toEqual([`${details}:0`]);
     // Not hidden under the plaque.
-    expect(polygonArea(clipPolygons(frame!.fills, plaque[0]!.polygons, "intersection")), where).toBeLessThan(0.05);
+    expect(polygonArea(clipPolygons(shownFills, plaque[0]!.polygons, "intersection")), where).toBeLessThan(0.05);
   }
 }
 
@@ -181,7 +194,8 @@ describe("composeLayeredHole", () => {
     const disc = build(model, 90, long);
     expect(disc.plan.warnings).toEqual([]);
     expect(height(disc)).toBeLessThan(height(build(model)));
-    expect(polygonArea(disc.plan.pieces[1]!.fills) / polygonArea(evenOddPolygons(disc.design.engravings.find((engraving) => engraving.id === "details")!.paths))).toBeCloseTo(1, 3);
+    const pairing = evenOddPolygons(disc.design.engravings.find((engraving) => engraving.id === "mark-frame")!.paths);
+    expect(polygonArea(clipPolygons(disc.plan.pieces[1]!.fills, pairing, "difference")) / polygonArea(evenOddPolygons(disc.design.engravings.find((engraving) => engraving.id === "details")!.paths))).toBeCloseTo(1, 3);
   });
 
   it("engraves trees on the rough, whole, clear of what is glued on it and of the ring", () => {
