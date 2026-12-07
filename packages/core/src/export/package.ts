@@ -1,6 +1,7 @@
 import type { BoxPlan } from "../box/box.ts";
 import type { ItemRef } from "../module/contract.ts";
 import type { ProjectConfigV1 } from "../project/config.ts";
+import { assemblyGuide, type GuideOptions } from "./guide.ts";
 import { ornamentSvg } from "./ornament-svg.ts";
 import type { NestPlan } from "./sheet-nest/engine.ts";
 import { materialSheets, type SetEntry, type Sheet, type SheetEntry, type SheetOptions } from "./sheets.ts";
@@ -22,6 +23,11 @@ export interface PackageOptions extends SheetOptions {
   box?: BoxPlan;
   /** What a nesting search found for the set's sheets (see `sheetJobs`). A plan that is not for these pieces is ignored. */
   nestPlans?: readonly NestPlan[];
+  /**
+   * How to write the illustrated guide: its language, its sentences and the colours of its pictures.
+   * Without it there is no guide, only the README: core has no words of its own in any language but that file's.
+   */
+  guide?: GuideOptions;
 }
 
 /** How the box is named among a set's ornaments: in file names and in the ids inside them. */
@@ -62,6 +68,7 @@ function readme(entries: readonly SetEntry[], sheets: readonly Sheet[], boxSheet
     "=".repeat(options.title.length),
     "",
     `${entries.length} ornament(s), cut in layers. All files are millimetres at full size.`,
+    ...(options.guide ? ["GUIDE.html has the same in pictures: what to cut, what to colour, and how an ornament goes together.", "Open it in any browser."] : []),
     "",
     "Colours",
     "  Red line   (#FE0002)  cut",
@@ -117,6 +124,7 @@ export function exportPackage(entries: readonly SetEntry[], options: PackageOpti
   // The running number in front keeps an ornament's file name unique even when ids read alike once made safe.
   return [
     { path: "README.txt", text: readme(entries, sheets, boxSheets, options) },
+    ...(options.guide ? [{ path: "GUIDE.html", text: assemblyGuide({ title: options.title, entries, sheets, sheetWidthMm: options.sheetWidthMm, sheetHeightMm: options.sheetHeightMm, box: options.box, attribution: options.attribution }, options.guide) }] : []),
     ...(options.attribution ? [{ path: "ATTRIBUTION.txt", text: `${options.attribution}\n` }] : []),
     ...(options.project ? [{ path: "project.json", text: `${JSON.stringify(options.project, null, 2)}\n` }] : []),
     ...entries.map((entry, index) => ({ path: `ornaments/${String(index + 1).padStart(digits, "0")}-${safeName(entry.item.id)}.svg`, text: ornamentSvg(entry.plan, drawing) })),
