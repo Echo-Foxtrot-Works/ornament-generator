@@ -67,7 +67,16 @@
    * Tips covers the last tab. Three columns keep the tabs centred while there is room and let
    * them slide towards the start when there is not. */
   .gen-canvas-top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); column-gap: var(--space-100); row-gap: var(--space-100); }
-  .gen-canvas-top > .segmented { grid-column: 2; }
+  /* The track is a translucent tint, right on a panel and wrong over a drawing: zoomed in, the
+   * ornament showed through the tabs that are not selected. The same tint over an opaque base. */
+  .gen-canvas-top > .segmented { grid-column: 2; background: linear-gradient(var(--color-bg-hover), var(--color-bg-hover)), var(--color-bg-default); box-shadow: var(--shadow-100); }
+  /* The same holds for the hover tint of the other controls that float over the drawing. */
+  .gen-canvas .zoom-cluster > button:hover, .gen-canvas .zoom-cluster > button[aria-expanded="true"], .gen-canvas .btn-tips:hover {
+    background: linear-gradient(var(--color-bg-hover), var(--color-bg-hover)), var(--color-bg-default);
+  }
+  /* A drawing zoomed past the canvas makes it scrollable though nothing shows a scrollbar, and a
+   * focus or a find-in-page then scrolls the tabs and the zoom controls away. Clipped, it cannot scroll. */
+  .gen-canvas { overflow: clip; }
   .gen-canvas-top .gen-tips { position: static; grid-column: 3; justify-self: end; }
   /* Three regions side by side, and the canvas too narrow for both on one row: Tips goes under the tabs. */
   @container (min-width: 960px) and (max-width: 1079px) {
