@@ -19,6 +19,13 @@ describe("project config", () => {
     expect(parseProjectConfig({ version: 1, moduleId: "golf", frame: { shape: "Hexagon", sizeMm: "", thicknessMm: "900", kerfMm: true } }).frame).toEqual({ ...DEFAULT_FRAME, thicknessMm: 6 });
   });
 
+  it("keeps whether a box is wanted, and leaves it out of a project that never said", () => {
+    const base = { version: 1, moduleId: "golf" };
+    expect(parseProjectConfig({ ...base, box: { include: false, colour: "red" } }).box).toEqual({ include: false });
+    expect(parseProjectConfig(base)).not.toHaveProperty("box");
+    expect(parseProjectConfig({ ...base, box: { include: "yes" } })).not.toHaveProperty("box");
+  });
+
   it("refuses versions and shapes it cannot interpret", () => {
     expect(() => parseProjectConfig({ version: 2, moduleId: "golf" })).toThrow(/Unsupported project version: 2/);
     expect(() => parseProjectConfig({ version: 1 })).toThrow(/no moduleId/);

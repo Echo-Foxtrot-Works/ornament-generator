@@ -1,5 +1,6 @@
 import type { DataIO, LookupOption, OrnamentModule, ParamSchema } from "@ornaments/core";
 import { composeLayeredHole } from "./compose/layered.ts";
+import { composeCourseLid } from "./compose/lid.ts";
 import type { CourseModel, HoleModel } from "./model.ts";
 import { GOLF_TRANSLATIONS } from "./locales/index.ts";
 import { parseOsmCourse } from "./source/osm.ts";
@@ -11,6 +12,7 @@ export { HOLES_LEFT_OUT_MESSAGE, NO_HOLES_MESSAGE, OSM_ATTRIBUTION, parseOsmCour
 export { GOLF_SOURCES } from "./locales/index.ts";
 export { composeHole, type ComposeOptions } from "./compose/hole.ts";
 export { composeLayeredHole } from "./compose/layered.ts";
+export { composeCourseLid, routedHoles } from "./compose/lid.ts";
 export { fitHole, MINIMUM_RADIUS_MM, type FittedHole } from "./compose/fit.ts";
 
 export type GolfParams = {
@@ -70,6 +72,8 @@ export const golfModule: OrnamentModule<GolfParams, CourseModel> = {
     if (!hole) throw new Error(`${course.name} has no ${item.id}.`);
     return composeLayeredHole(hole, { title: values.courseName || course.name, showYardage: values.showYardage, trees: values.trees }, frame);
   },
+  // The lid of the set's box shows the whole course, every hole where it lies.
+  lid: (course, values, lid) => composeCourseLid(course, lid, { showYardage: values.showYardage }),
   translations: GOLF_TRANSLATIONS,
   attribution: (course) => course.attribution,
 };

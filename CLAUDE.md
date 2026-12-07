@@ -26,6 +26,7 @@ npm run deploy       # build the public site and deploy it with the API to ornam
 | The module contract, parameter schema, registry | `packages/core/src/module/` |
 | Polygon booleans, offsets, shapes | `packages/core/src/geometry/`; nothing else imports `clipper-lib` |
 | Frame shapes, hanger, how layers stack and join, placement outlines | `packages/core/src/ornament/` |
+| The box a set is kept in: its size, finger joints, lid | `packages/core/src/box/`. What is drawn on the lid is the module's (`lid` in the contract; golf's is `compose/lid.ts`) |
 | SVG output, kerf, sheets, the export package | `packages/core/src/export/` |
 | Captions: the typeface, measuring, outlining | `packages/core/src/text/`. Exports never contain live `<text>`; a test enforces it |
 | The studio's words, language detection | `apps/generator/src/lib/i18n/` |

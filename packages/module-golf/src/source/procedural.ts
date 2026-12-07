@@ -149,6 +149,7 @@ export function proceduralCourse(name: string, holeCount: number, seed: number):
   const pars = Array.from({ length: Math.ceil(holeCount / 9) }, () => shuffled(NINES[layout.int(0, NINES.length - 1)]!, layout)).flat().slice(0, holeCount);
   return {
     name,
+    separate: true,
     // Each hole draws from its own stream, so one hole's shape does not depend on how many numbers the others used.
     holes: pars.map((par, index) => proceduralHole(index + 1, par, createRng(seed * 1000 + index + 1))),
   };

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { FRAME_LIMITS, FRAME_SHAPES, paramFields, type FrameShape } from "@ornaments/core";
+  import { FRAME_LIMITS, FRAME_SHAPES, paramFields, type BoxPlan, type FrameShape } from "@ornaments/core";
   import { t, tm, type MessageKey } from "#lib/i18n/i18n.ts";
   import Alert from "#lib/studio/Alert.svelte";
   import Icon from "#lib/studio/Icon.svelte";
@@ -8,7 +8,11 @@
   import PropCard from "#lib/studio/PropCard.svelte";
   import { SHEET_LIMITS, type StudioState } from "#lib/studio/studio.svelte.ts";
 
-  let { studio, sheetCount, oversized }: { studio: StudioState; sheetCount: number | undefined; oversized: boolean } = $props();
+  let { studio, box, sheetCount, oversized, boxOversized }: { studio: StudioState; box: BoxPlan | undefined; sheetCount: number | undefined; oversized: boolean; boxOversized: boolean } = $props();
+
+  const MM_PER_IN = 25.4;
+  /** A length as it is shown, in the unit chosen: whole millimetres, or inches to a tenth. */
+  const shownLength = (mm: number) => (studio.unit === "in" ? (mm / MM_PER_IN).toFixed(1) : String(Math.round(mm)));
 
   const shapeName = (shape: FrameShape) => t(`shape.${shape}`);
   const shapes = FRAME_SHAPES;
@@ -80,4 +84,24 @@
   <div class="field-row"><span class="field-label">{t("field.ornaments")}</span><span class="value">{studio.items.length}</span></div>
   <div class="field-row"><span class="field-label">{t("field.sheets")}</span><span class="value">{sheetCount ?? "…"}</span></div>
   {#if oversized}<Alert kind="warning">{t("field.oversized")}</Alert>{/if}
+</PropCard>
+
+<!-- The box the set is kept in. Core sizes it to the set; the one choice is whether to cut it. -->
+<PropCard id="card-box" title={t("card.box")}>
+  <div class="field-row">
+    <label for="f-box">{t("field.boxInclude")}</label>
+    <span class="switch">
+      <input id="f-box" type="checkbox" bind:checked={studio.box.include} />
+      <span class="track" aria-hidden="true"></span><span class="knob" aria-hidden="true"></span>
+    </span>
+  </div>
+  {#if studio.box.include}
+    <div class="field-row">
+      <span class="field-label">{t("field.boxSize")}</span>
+      <span class="value">{box ? t("box.size", { width: shownLength(box.layout.lid.widthMm), depth: shownLength(box.layout.lid.depthMm), height: shownLength(box.layout.heightMm), unit: t(studio.unit === "in" ? "unit.in" : "unit.mm") }) : "…"}</span>
+    </div>
+    <div class="field-row"><span class="field-label">{t("field.boxStacks")}</span><span class="value">{box?.layout.stacks ?? "…"}</span></div>
+    <div class="field-row"><span class="field-label">{t("field.boxPerStack")}</span><span class="value">{box?.layout.perStack ?? "…"}</span></div>
+    {#if boxOversized}<Alert kind="warning">{t("box.oversized")}</Alert>{/if}
+  {/if}
 </PropCard>

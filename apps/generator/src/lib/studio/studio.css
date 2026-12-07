@@ -55,6 +55,8 @@
   /* ── Canvas: the preview and the template's overlays, nothing else ── */
   .artboard {
     position: absolute; inset: 64px var(--space-300); display: grid; place-items: center;
+    /* One track the size of the artboard, so a picture taller than it is held to its height too. */
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     transform-origin: center; pointer-events: none;
     /* The drawing is the product, not interface: it never mirrors with the language. */
     direction: ltr;

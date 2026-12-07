@@ -1,4 +1,4 @@
-import { buildFrame, createProjectConfig, DEFAULT_FRAME, defaultParams, exportPackage, frameContext, paramFields, planOrnament, safeName, type FrameConfigV1, type ItemRef, type LookupField, type LookupOption, type OrnamentPlan, type PackageFile, type ParamValues, type SetEntry } from "@ornaments/core";
+import { boxContents, boxLayout, buildFrame, createProjectConfig, DEFAULT_BOX, DEFAULT_FRAME, defaultParams, exportPackage, frameContext, paramFields, planBox, planOrnament, safeName, type BoxConfigV1, type BoxPlan, type FrameConfigV1, type ItemRef, type LookupField, type LookupOption, type OrnamentPlan, type PackageFile, type ParamValues, type SetEntry } from "@ornaments/core";
 import { registry } from "#lib/modules.ts";
 import { io } from "#lib/studio/io.ts";
 import { PALETTES } from "#lib/studio/palette.ts";
@@ -20,6 +20,9 @@ export class StudioState {
   frame = $state<FrameConfigV1>({ ...DEFAULT_FRAME });
   paletteId = $state(PALETTES[0]!.id);
   selectedId = $state<string>();
+  /** The box the set is kept in: whether one is cut, and whether it is what the canvas shows in place of an ornament. */
+  box = $state<BoxConfigV1>({ ...DEFAULT_BOX });
+  private boxPicked = $state(false);
   /** The stock a full set is laid out on. */
   sheet = $state({ ...DEFAULT_SHEET });
   unit = $state<LengthUnit>("mm");
@@ -56,6 +59,8 @@ export class StudioState {
     }
   });
   readonly current = $derived(this.attempt?.plan);
+  /** True when the canvas shows the box. Turning the box off goes back to the selected ornament. */
+  readonly boxShown = $derived(this.box.include && this.boxPicked);
   /** True when there is a selected item and it could not be planned under the current settings. */
   readonly unplannable = $derived(this.attempt !== undefined && !this.attempt.plan);
   readonly attribution = $derived(this.data === undefined ? undefined : this.module.attribution?.(this.data));
@@ -112,6 +117,17 @@ export class StudioState {
     this.params[key] = value;
   }
 
+  /** Shows one ornament of the set. */
+  select(id: string): void {
+    this.selectedId = id;
+    this.boxPicked = false;
+  }
+
+  /** Shows the box in place of an ornament. */
+  selectBox(): void {
+    this.boxPicked = true;
+  }
+
   /** Every setting back to how the studio opens. */
   reset(): void {
     this.error = undefined;
@@ -124,6 +140,8 @@ export class StudioState {
     this.sheet = { ...DEFAULT_SHEET };
     this.paletteId = PALETTES[0]!.id;
     this.selectedId = undefined;
+    this.box = { ...DEFAULT_BOX };
+    this.boxPicked = false;
   }
 
   /** The plan for one item under the current settings. Pure, so callers may run it for any item at any time. */
@@ -222,15 +240,36 @@ export class StudioState {
     return this.items.map((item) => ({ item, plan: this.planFor(item, params, frame) }));
   }
 
+  /**
+   * A box for a planned set, with whatever the module draws on its lid. It is
+   * sized from the plans themselves, since a piece may hang over an ornament's
+   * edge. Undefined when no box is wanted or there is nothing to put in one.
+   */
+  planBox(entries: readonly SetEntry[]): BoxPlan | undefined {
+    if (!this.box.include || !entries.length) return undefined;
+    const thicknessMm = this.frame.thicknessMm;
+    const layout = boxLayout(boxContents(entries.map((entry) => entry.plan), thicknessMm), thicknessMm);
+    let artwork: ReturnType<NonNullable<typeof this.module.lid>> | undefined;
+    try {
+      artwork = this.module.lid?.(this.data, $state.snapshot(this.params), layout.art);
+    } catch (error) {
+      // A module that cannot draw its lid costs the picture, not the box.
+      console.error(error);
+    }
+    return planBox(layout, thicknessMm, { title: this.title, ...(artwork ? { artwork } : {}) });
+  }
+
   /** The files of a full-set download. */
   package(entries: readonly SetEntry[] = this.entries()): PackageFile[] {
+    const box = this.planBox(entries);
     return exportPackage(entries, {
+      ...(box ? { box } : {}),
       title: this.title,
       kerfMm: this.frame.kerfMm,
       sheetWidthMm: this.sheet.widthMm,
       sheetHeightMm: this.sheet.heightMm,
       ...(this.attribution ? { attribution: this.attribution } : {}),
-      project: { ...createProjectConfig(this.module.id, $state.snapshot(this.params)), frame: $state.snapshot(this.frame) },
+      project: { ...createProjectConfig(this.module.id, $state.snapshot(this.params)), frame: $state.snapshot(this.frame), box: $state.snapshot(this.box) },
     });
   }
 }

@@ -3,9 +3,19 @@ import type { OrnamentPlan, PlanPiece } from "../ornament/stack.ts";
 import { cutBounds, pieceGroup } from "./ornament-svg.ts";
 import { creditElement, ENGRAVE_LINE, formatNumber, safeName, uniqueNames } from "./svg-primitives.ts";
 
-/** One ornament of a set, planned. */
-export interface SetEntry {
+/** Something to lay out on sheets: an ornament of the set, or the set's box. */
+export interface SheetEntry {
   item: ItemRef;
+  plan: Pick<OrnamentPlan, "pieces">;
+  /**
+   * Pack each piece on its own instead of keeping those of one material in a
+   * row: for a box, whose panels side by side would be wider than any sheet.
+   */
+  separate?: boolean;
+}
+
+/** One ornament of a set, planned. */
+export interface SetEntry extends SheetEntry {
   plan: OrnamentPlan;
 }
 
@@ -107,7 +117,7 @@ function cluster(owner: string, number: number, pieces: PlanPiece[], options: Re
  * piece rather than across the file: a piece stays one root group, and cutting
  * one piece free does not move its neighbours.
  */
-export function materialSheets(entries: readonly SetEntry[], sheetOptions: SheetOptions): Sheet[] {
+export function materialSheets(entries: readonly SheetEntry[], sheetOptions: SheetOptions): Sheet[] {
   const options = { marginMm: 3, gapMm: 2, ...sheetOptions };
   const innerWidth = options.sheetWidthMm - 2 * options.marginMm;
   const innerHeight = options.sheetHeightMm - 2 * options.marginMm;
@@ -121,7 +131,8 @@ export function materialSheets(entries: readonly SetEntry[], sheetOptions: Sheet
   return materials.flatMap((material) => {
     const fileStem = fileNames(safeName(material, "material"));
     const clusters = entries
-      .map((entry, index) => ({ owner: owners[index]!, number: index + 1, pieces: entry.plan.pieces.filter((piece) => piece.material === material && piece.polygons.length) }))
+      .map((entry, index) => ({ owner: owners[index]!, number: index + 1, separate: entry.separate === true, pieces: entry.plan.pieces.filter((piece) => piece.material === material && piece.polygons.length) }))
+      .flatMap((group) => (group.separate ? group.pieces.map((piece) => ({ ...group, pieces: [piece] })) : [group]))
       .filter((group) => group.pieces.length)
       .map((group) => cluster(group.owner, group.number, group.pieces, options))
       .sort((left, right) => right.height - left.height);

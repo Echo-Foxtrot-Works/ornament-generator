@@ -22,6 +22,13 @@ export interface HoleModel {
 export interface CourseModel {
   name: string;
   holes: HoleModel[];
+  /**
+   * True when each hole is drawn on a plane of its own, as an invented
+   * course's are: its tee at the origin, play running north. Holes read from
+   * a map share one plane instead and lie where they do on the ground. A
+   * drawing of the whole course has to lay separate holes out itself.
+   */
+  separate?: boolean;
   /** Credit line that must travel with exports, e.g. the OpenStreetMap notice. */
   attribution?: string;
   /**

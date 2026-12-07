@@ -1,11 +1,12 @@
 <script lang="ts">
-  import type { OrnamentPlan } from "@ornaments/core";
+  import type { BoxPlan, OrnamentPlan } from "@ornaments/core";
   import { onMount } from "svelte";
   import { t } from "#lib/i18n/i18n.ts";
   import type { Palette } from "#lib/studio/palette.ts";
   import type { Scene3D } from "#lib/studio/scene3d.ts";
 
-  let { plan, palette, thicknessMm, label }: { plan: OrnamentPlan; palette: Palette; thicknessMm: number; label: string } = $props();
+  // One or the other: an ornament as a stack of layers, or the set's box standing on the table.
+  let { plan, box, palette, thicknessMm, label }: { plan?: OrnamentPlan; box?: BoxPlan; palette: Palette; thicknessMm: number; label: string } = $props();
 
   let host: HTMLDivElement;
   let scene = $state.raw<Scene3D>();
@@ -31,7 +32,10 @@
     };
   });
 
-  $effect(() => scene?.show(plan, palette, thicknessMm));
+  $effect(() => {
+    if (box) scene?.showBox(box, palette);
+    else if (plan) scene?.show(plan, palette, thicknessMm);
+  });
 
   export const fit = () => scene?.fit();
   export const zoom = (factor: number) => scene?.zoom(factor);

@@ -24,7 +24,8 @@ const mapPolygon = (polygon: Polygon, transform: Transform): Polygon => ({ outer
 const distance = (a: Point2D, b: Point2D) => Math.hypot(a.x - b.x, a.y - b.y);
 const equalAreaRadius = (polygon: Polygon) => Math.sqrt(polygonArea([polygon]) / Math.PI);
 
-function atLeast(polygon: Polygon, minimumRadius: number): Polygon {
+/** A feature smaller than a circle of `minimumRadius` (by area) enlarged about its own centre to that size. */
+export function atLeast(polygon: Polygon, minimumRadius: number): Polygon {
   const radius = equalAreaRadius(polygon);
   if (radius === 0 || radius >= minimumRadius) return polygon;
   const centre = ringCentroid(polygon.outer);

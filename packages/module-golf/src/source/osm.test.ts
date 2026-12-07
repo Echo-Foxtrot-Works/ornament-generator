@@ -191,6 +191,23 @@ describe("parseOsmCourse on awkward mapping", () => {
     expect(parse(...holes.slice(0, 36)).notice).toBeUndefined();
   });
 
+  it("leaves a nineteenth hole out of the round, and any hole past a whole nine", () => {
+    const holes = Array.from({ length: 35 }, (_, index) => way({ golf: "hole", ref: String(index + 1), ...(index === 18 ? {} : { par: "4" }) }, [at(index * 100, 0), at(index * 100, 300)]));
+    const numbers = (count: number) => parse(...dealt(holes.slice(0, count))).holes.map((candidate) => candidate.number);
+    const upTo = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
+    // A bye hole after the eighteenth is not a hole of the course.
+    const nineteen = parse(...dealt(holes.slice(0, 19)));
+    expect(nineteen.holes.map((candidate) => candidate.number)).toEqual(upTo(18));
+    expect(nineteen.notice).toBe("This club has 19 holes mapped; the first 18 are shown.");
+    expect(numbers(26)).toEqual(upTo(18));
+    expect(numbers(27)).toEqual(upTo(27));
+    expect(numbers(35)).toEqual(upTo(27));
+    // A full round, and anything shorter, is kept whole: there are courses of twelve holes.
+    expect(parse(...holes.slice(0, 18)).notice).toBeUndefined();
+    expect(numbers(12)).toEqual(upTo(12));
+    expect(parse(...holes.slice(0, 27)).notice).toBeUndefined();
+  });
+
   it("keeps one green a hole: the one at the end of its line, not a practice green beyond it", () => {
     const hole = only(way({ golf: "green" }, box(0, 345, 12)), way({ golf: "hole" }, [at(0, 0), at(0, 300)]), way({ golf: "green" }, box(0, 300, 10)));
     expect(hole.greens).toHaveLength(1);

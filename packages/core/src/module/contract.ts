@@ -246,6 +246,39 @@ export interface FrameContext {
   minFeatureMm: number;
 }
 
+// ---------------------------------------------------------------------------
+// The box: a set is kept in a box core builds, and a module may draw on its lid.
+// ---------------------------------------------------------------------------
+
+/** What core tells a module about the lid it is drawing on. */
+export interface LidContext {
+  /** The area the artwork may fill, centred on the origin: what shows inside the lid's rim, less a margin. */
+  widthMm: number;
+  heightMm: number;
+}
+
+/**
+ * What a module draws on the lid of the set's box: for a golf course, the
+ * course. Lid space is like ornament space: millimetres, the origin at the
+ * centre of the area, +x right and +y down. Nothing here is cut. Core trims
+ * all of it to the area.
+ */
+export interface LidArtwork {
+  /**
+   * Areas to colour by hand, each scored round, with the palette key of its
+   * colour. No two should touch or cross: a patch inside two outlines has no
+   * colour of its own.
+   */
+  paints: { id: string; material: string; polygons: Polygon[] }[];
+  /** As on an ornament: `line` is scored along the path, `fill` engraved inside closed paths by the even-odd rule. */
+  engravings: { id: string; kind: "line" | "fill"; paths: Point2D[][] }[];
+  /**
+   * Palette keys for the box, so it is cut from the stock the ornaments are:
+   * the lid's plate, the rim glued round it, and the walls and base.
+   */
+  materials?: { lid?: string; rim?: string; box?: string };
+}
+
 /** Structurally satisfied by AbortSignal, without pulling DOM types into core. */
 export interface CancelSignal {
   readonly aborted: boolean;
@@ -275,6 +308,11 @@ export interface OrnamentModule<P extends ParamShape<P> = ParamValues, D = unkno
   resolve(params: P, io: DataIO, signal?: CancelSignal): Promise<D>;
   items(data: D): ItemRef[];
   compose(data: D, item: ItemRef, params: P, frame: FrameContext): OrnamentDesign;
+  /**
+   * The artwork for the lid of the box the set is kept in. Pure, like
+   * `compose`. A module without it gets a lid with the set's name and nothing else.
+   */
+  lid?(data: D, params: P, lid: LidContext): LidArtwork;
   /**
    * Every string this module shows a person, in other languages: locale, then
    * the English text as written in this module, to its translation. Covers

@@ -5,7 +5,7 @@
   import OrnamentPreview from "#lib/studio/OrnamentPreview.svelte";
   import type { Palette } from "#lib/studio/palette.ts";
 
-  let { plan, palette, cutSheet, onclose }: { plan: OrnamentPlan | undefined; palette: Palette; cutSheet: string | undefined; onclose: () => void } = $props();
+  let { plan, lid, palette, cutSheet, onclose }: { plan: OrnamentPlan | undefined; lid: Pick<OrnamentPlan, "pieces"> | undefined; palette: Palette; cutSheet: string | undefined; onclose: () => void } = $props();
 
   // One step per slide, as the platform's Fabrication Tips walkthrough shows
   // them. The pictures are the studio's own: the ornament and cut sheet on screen now.
@@ -16,6 +16,7 @@
     { id: "colours", picture: "sheet" },
     { id: "export", picture: "sheet" },
     { id: "assembly", picture: "ornament" },
+    { id: "box", picture: "lid" },
   ] as const;
 
   let dialog: HTMLDialogElement;
@@ -46,6 +47,9 @@
   <div class="dialog-media" aria-hidden="true">
     {#if tip.picture === "ornament" && plan}
       <OrnamentPreview {plan} {palette} label="" />
+    {:else if tip.picture === "lid" && (lid ?? plan)}
+      <!-- With the box turned off there is no lid to show; the ornament stands in. -->
+      <OrnamentPreview plan={(lid ?? plan)!} {palette} label="" />
     {:else if tip.picture === "sheet" && cutSheet}
       <img src={cutSheet} alt="" />
     {/if}
