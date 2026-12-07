@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildFrame, DEFAULT_FRAME, frameContext, planOrnament, polygonArea, polygonBounds } from "@ornaments/core";
 import { composeHole } from "../compose/hole.ts";
-import { OSM_ATTRIBUTION, parseOsmCourse } from "./osm.ts";
+import { NUMBERS_INFERRED_MESSAGE, OSM_ATTRIBUTION, parseOsmCourse } from "./osm.ts";
 
 // A made-up course in Overpass's `out geom` shape, written in metres from a
 // corner and converted to degrees, so the expected distances are easy to read.
@@ -352,5 +352,210 @@ describe("parseOsmCourse on awkward mapping", () => {
     // The hole two kilometres off is on open ground, and the map says so.
     expect(open!.woods).toEqual([]);
     expect(open!.trees).toEqual([]);
+  });
+});
+
+// Courses mapped the other common way: tees, fairways and greens, and no line for any hole.
+describe("parseOsmCourse on a course with no hole lines", () => {
+  const rect = (west: number, south: number, east: number, north: number) => [at(west, south), at(east, south), at(east, north), at(west, north), at(west, south)];
+  const tee = (east: number, north: number, tags: Record<string, string> = {}) => way({ golf: "tee", ...tags }, box(east, north, 5));
+  const green = (east: number, north: number, tags: Record<string, string> = {}) => way({ golf: "green", ...tags }, box(east, north, 12));
+  const node = (tags: Record<string, string>, east: number, north: number) => ({ type: "node", id: 5, tags, ...at(east, north) });
+  const parse = (...elements: unknown[]) => parseOsmCourse({ elements }, "Test");
+  /** Where each hole starts and ends, to the metre, from the south-west corner of the fixture. */
+  const routes = (course: ReturnType<typeof parse>, origin: { x: number; y: number }) => course.holes.map((hole) => [hole.centreline[0]!, hole.centreline.at(-1)!].map((point) => [Math.round(point.x - origin.x) + 0, Math.round(point.y - origin.y) + 0]));
+
+  // Three holes in a loop: north, then east from beside the first green, then a short one back south.
+  const loop = [tee(0, 0), way({ golf: "tee" }, box(0, 25, 4)), green(0, 300), tee(30, 320), green(330, 320), tee(350, 290), green(350, 120)];
+  const looped = parse(...loop);
+  // The back tee of the first hole, at the fixture's (0, 0).
+  const corner = looped.holes[0]!.centreline[0]!;
+
+  it("builds a hole from each green and the tees that play to it", () => {
+    expect(routes(looped, corner)).toEqual([[[0, 0], [0, 300]], [[30, 320], [330, 320]], [[350, 290], [350, 120]]]);
+    expect(looped.holes.map((hole) => [hole.number, hole.par, hole.yards])).toEqual([[1, 4, 328], [2, 4, 328], [3, 3, 186]]);
+    expect(looped.attribution).toBe(OSM_ATTRIBUTION);
+  });
+
+  it("starts a hole at its back tee and keeps its forward tee", () => {
+    expect(looped.holes.map((hole) => hole.tees.length)).toEqual([2, 1, 1]);
+    expect(looped.holes.map((hole) => Math.round(polygonArea(hole.greens)))).toEqual([576, 576, 576]);
+  });
+
+  it("numbers the holes by walking from each green to the nearest tee, and says the numbers are a guess", () => {
+    expect(looped.notice).toBe(NUMBERS_INFERRED_MESSAGE);
+    // The walk starts at the tee nobody walks to: the one far from every other hole's green.
+    expect(routes(parse(...[...loop].reverse()), corner)).toEqual(routes(looped, corner));
+  });
+
+  it("starts the walk at the clubhouse where one is mapped", () => {
+    // Beside the third tee: that hole is played first, then the two it leads to.
+    const course = parse(...loop, node({ golf: "clubhouse" }, 370, 300));
+    expect(course.holes.map((hole) => hole.yards)).toEqual([186, 328, 328]);
+    expect(course.holes.map((hole) => Math.round(hole.centreline[0]!.y - course.holes[1]!.centreline[0]!.y))).toEqual([290, 0, 320]);
+  });
+
+  it("takes hole numbers from the flags, the greens and the tees, and then has nothing to say", () => {
+    const flagged = parse(...loop, node({ golf: "pin", ref: "3" }, 0, 300), node({ golf: "pin", ref: "1" }, 330, 320), node({ golf: "pin", ref: "2" }, 350, 120));
+    expect(flagged.holes.map((hole) => [hole.number, hole.yards])).toEqual([[1, 328], [2, 186], [3, 328]]);
+    expect(flagged.notice).toBeUndefined();
+    // A flag's number wins over the green's own; a tee's is used where the green has none.
+    const tagged = parse(tee(0, 0, { ref: "2" }), green(0, 300), tee(30, 320), green(330, 320, { ref: "9" }), node({ golf: "pin", ref: "1" }, 330, 320));
+    expect(tagged.holes.map((hole) => [hole.number, Math.round(hole.centreline[0]!.y - tagged.holes[1]!.centreline[0]!.y)])).toEqual([[1, 320], [2, 0]]);
+    expect(tagged.notice).toBeUndefined();
+    // Some numbered, some not: the rest take the free numbers in the order they are walked.
+    const partly = parse(tee(0, 0), green(0, 300, { ref: "2" }), tee(30, 320), green(330, 320), tee(350, 290), green(350, 120));
+    expect(partly.holes.map((hole) => [hole.number, hole.yards])).toEqual([[1, 328], [2, 328], [3, 186]]);
+    expect(Math.round(partly.holes[1]!.centreline[0]!.y - partly.holes[0]!.centreline[0]!.y)).toBe(-320);
+    expect(partly.notice).toBe(NUMBERS_INFERRED_MESSAGE);
+  });
+
+  // Two holes side by side played in opposite directions, each tee 60 m from the other hole's green, and a par three beyond.
+  const pair = [tee(0, 0), green(0, 350), tee(60, 350), green(60, 0)];
+  const fairways = [way({ golf: "fairway" }, rect(-15, 80, 15, 300)), way({ golf: "fairway" }, rect(45, 50, 75, 270))];
+  const short = [tee(150, 360), green(300, 360)];
+
+  it("pairs tees and green by the fairway between them, and runs the hole through its middle", () => {
+    // A practice green with no tee is no hole.
+    const course = parse(...pair, ...fairways, ...short, green(-200, 0), node({ golf: "clubhouse" }, -20, -20));
+    const origin = course.holes[0]!.centreline[0]!;
+    // Played in the order that walks least and ends by the clubhouse: the short hole second, not last.
+    expect(routes(course, origin)).toEqual([[[0, 0], [0, 350]], [[150, 360], [300, 360]], [[60, 350], [60, 0]]]);
+    expect(course.holes.map((hole) => [hole.number, hole.par, hole.centreline.length, hole.fairways.length])).toEqual([[1, 4, 3, 1], [2, 3, 2, 0], [3, 4, 3, 1]]);
+    const [, middle] = course.holes[0]!.centreline;
+    // Each on its own, to the nearest metre: rounded and compared as a pair, a middle a hair to the west is -0, which is not 0.
+    expect(middle!.x - origin.x).toBeCloseTo(0, 0);
+    expect(middle!.y - origin.y).toBeCloseTo(190, 0);
+    expect(polygonArea(course.holes[0]!.fairways)).toBeCloseTo(30 * 220, -1);
+    expect(course.holes.flatMap((hole) => hole.greens)).toHaveLength(3);
+  });
+
+  it("pairs tees and green that carry the same number, whatever lies nearer", () => {
+    const course = parse(tee(0, 0, { ref: "1" }), green(0, 350, { ref: "1" }), tee(60, 350, { ref: "2" }), green(60, 0, { ref: "2" }));
+    expect(course.holes.map((hole) => [hole.number, hole.yards])).toEqual([[1, 383], [2, 383]]);
+    expect(course.notice).toBeUndefined();
+  });
+
+  it("keeps tees apart that are tagged with different holes, however close they stand", () => {
+    // Two tees 12 m apart, playing in opposite directions.
+    const course = parse(tee(0, 0, { ref: "1" }), tee(22, 0, { ref: "2" }), green(0, 300, { ref: "1" }), green(22, -300, { ref: "2" }));
+    expect(course.holes.map((hole) => [hole.number, hole.tees.length, Math.round(hole.centreline.at(-1)!.y - hole.centreline[0]!.y)])).toEqual([[1, 1, 300], [2, 1, -300]]);
+  });
+
+  it("settles an ambiguous pairing the same way in any element order", () => {
+    // One tee exactly as far from two greens: the western green gets it, the other is left out.
+    const tied = [green(100, 150), tee(0, 0), green(-100, 150)];
+    const course = parse(...tied);
+    expect(course.holes).toHaveLength(1);
+    expect(Math.round(course.holes[0]!.centreline.at(-1)!.x - course.holes[0]!.centreline[0]!.x)).toBe(-100);
+    expect(parse(...[...tied].reverse())).toEqual(course);
+    // With no fairways, opposite holes pair by nearness: wrong for golf, but the same every time.
+    expect(parse(...[...pair].reverse())).toEqual(parse(...pair));
+    const elements = [...pair, ...fairways, ...short, ...loop.map((element) => ({ ...element, geometry: element.geometry.map((point) => ({ lat: point.lat + 0.02, lon: point.lon })) }))];
+    const dealt = [0, 1, 2].flatMap((start) => elements.filter((_, index) => index % 3 === start)).reverse();
+    expect(parse(...dealt)).toEqual(parse(...elements));
+    // The loop's two long holes have no fairway on a course that maps fairways, and are not guessed at.
+    expect(parse(...elements).holes).toHaveLength(4);
+  });
+
+  // Each of these is something a real course mapped this way got wrong at first.
+  it("gives a hole every tee and fairway with its number, and takes an unnumbered green for a practice green", () => {
+    const course = parse(
+      tee(0, 0, { ref: "1" }),
+      // A forward tee 120 m up the hole, and a fairway tagged as the hole's.
+      tee(0, 120, { ref: "1" }),
+      way({ golf: "fairway", ref: "1" }, rect(-15, 150, 15, 330)),
+      green(0, 400, { ref: "1" }),
+      tee(100, 400, { ref: "2" }),
+      green(100, 0, { ref: "2" }),
+      // A practice green with a tee 100 m from it: a hole anywhere else, but most greens here are numbered.
+      green(60, -20),
+      tee(60, -120),
+    );
+    expect(course.holes.map((hole) => [hole.number, hole.yards, hole.tees.length, hole.fairways.length, hole.centreline.length])).toEqual([[1, 437, 2, 1, 3], [2, 437, 1, 0, 2]]);
+    expect(course.notice).toBeUndefined();
+  });
+
+  it("does not let a tee with no number join the tees of two numbered holes", () => {
+    const course = parse(tee(0, 0, { ref: "1" }), tee(0, 30), tee(0, 60, { ref: "2" }), green(0, -300, { ref: "1" }), green(0, 360, { ref: "2" }));
+    // It goes to one hole or the other; each keeps its own.
+    expect(course.holes.map((hole) => hole.number)).toEqual([1, 2]);
+    expect(course.holes.map((hole) => hole.tees.length).sort()).toEqual([1, 2]);
+    expect(course.holes.map((hole) => Math.round(hole.centreline.at(-1)!.y - course.holes[0]!.centreline.at(-1)!.y))).toEqual([0, 660]);
+  });
+
+  it("does not let a driving range's tee line join the tees either side of it", () => {
+    const course = parse(tee(0, 0), way({ golf: "tee" }, rect(15, -20, 65, 20)), tee(80, 0), green(0, 300), green(80, -300));
+    expect(course.holes).toHaveLength(2);
+    expect(course.holes.map((hole) => hole.yards)).toEqual([328, 328]);
+  });
+
+  it("lets a hole's main fairway choose its tees before the scrap of fairway by the green does", () => {
+    // The scrap lies as well between the green and the next hole's tee beside it, and nearer both.
+    const course = parse(tee(0, 0), way({ golf: "fairway" }, rect(-15, 120, 15, 330)), way({ golf: "fairway" }, rect(-40, 385, -15, 405)), green(0, 400), tee(-90, 400), way({ golf: "fairway" }, rect(-105, 520, -75, 730)), green(-90, 800));
+    expect(routes(course, course.holes[0]!.centreline[0]!)).toEqual([[[0, 0], [0, 400]], [[-90, 400], [-90, 800]]]);
+  });
+
+  it("does not bend a hole's line through a fairway that lies beside it", () => {
+    const hole = parse(tee(0, 0), way({ golf: "fairway" }, rect(-15, 100, 15, 320)), way({ golf: "fairway" }, rect(60, 200, 90, 360)), green(0, 400)).holes[0]!;
+    expect(hole.centreline.map((point) => Math.round(point.x - hole.centreline[0]!.x) + 0)).toEqual([0, 0, 0]);
+  });
+
+  it("starts a hole at its back tees when the fairway found only the forward ones", () => {
+    // A row of tees 150 m long, in two groups 60 m apart, and a tee 90 m up the hole beside its line.
+    const hole = parse(tee(0, 0), tee(0, 30), tee(0, 100), tee(20, 190), way({ golf: "fairway" }, rect(-15, 250, 15, 480)), green(0, 550)).holes[0]!;
+    expect(hole.tees).toHaveLength(4);
+    expect(hole.yards).toBe(Math.round(550 * 1.0936));
+    expect(hole.par).toBe(5);
+  });
+
+  it("does not give a stray forward tee a practice green to play to", () => {
+    // The tee 150 m up the first hole is nearer the practice green than any other; it is the hole's all the same.
+    const course = parse(tee(0, 0), tee(15, 150), way({ golf: "fairway" }, rect(-15, 200, 15, 330)), green(0, 400), green(110, 150));
+    expect(course.holes).toHaveLength(1);
+    expect(course.holes[0]!.tees).toHaveLength(2);
+  });
+
+  it("mends the walk so that no hole is left to trek back for", () => {
+    // After the first green the nearest tee is the third hole's, 50 m off; the second's is 120 m. Taking the
+    // nearest means walking back across the course for the hole passed over, and further home at the end.
+    const course = parse(
+      tee(0, 0),
+      way({ golf: "fairway" }, rect(-15, 120, 15, 330)),
+      green(0, 400),
+      tee(0, 520),
+      way({ golf: "fairway" }, rect(120, 505, 380, 535)),
+      green(400, 520),
+      tee(50, 400),
+      way({ golf: "fairway" }, rect(120, 385, 380, 415)),
+      green(450, 400),
+      node({ golf: "clubhouse" }, -30, -30),
+    );
+    expect(routes(course, course.holes[0]!.centreline[0]!)).toEqual([[[0, 0], [0, 400]], [[0, 520], [400, 520]], [[50, 400], [450, 400]]]);
+  });
+
+  it("still says so when there are no tees, no greens, or none far enough apart to be a hole", () => {
+    expect(() => parse(green(0, 300), green(330, 320), fairways[0])).toThrow(/no hole-by-hole layout/);
+    expect(() => parse(tee(0, 0), tee(30, 320), fairways[0])).toThrow(/no hole-by-hole layout/);
+    expect(() => parse(tee(0, 0), green(0, 40))).toThrow(/no hole-by-hole layout/);
+    expect(() => parse(way({ golf: "tee" }, [at(0, 0), at(5, 0)]), way({ golf: "green" }, [at(0, 300), at(5, 300)]))).toThrow(/no hole-by-hole layout/);
+  });
+
+  it("leaves a course with hole lines exactly as it was", () => {
+    // One line is enough: tees and greens elsewhere on the course do not become holes of their own.
+    const course = parse(way({ golf: "hole", ref: "1" }, [at(0, 0), at(0, 300)]), ...loop);
+    expect(course.holes).toHaveLength(1);
+    expect(course.notice).toBeUndefined();
+  });
+
+  it("produces holes the composition can build", () => {
+    const config = { ...DEFAULT_FRAME, shape: "bauble" as const };
+    const frame = buildFrame(config);
+    const course = parse(...pair, ...fairways, ...short);
+    for (const candidate of course.holes) {
+      const plan = planOrnament(composeHole(candidate, { title: course.name, showYardage: true, trees: true }, frameContext(frame)), config);
+      expect(plan.warnings.filter((warning) => warning.code !== "empty-region"), `hole ${candidate.number}`).toEqual([]);
+      expect(plan.pieces.some((piece) => piece.id === "green")).toBe(true);
+    }
   });
 });
