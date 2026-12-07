@@ -19,7 +19,7 @@
 </script>
 
 <svelte:head>
-  <title>Ornament Generator</title>
+  <title>Golf Course Ornaments</title>
 </svelte:head>
 
 {#if ready}<Studio />{/if}

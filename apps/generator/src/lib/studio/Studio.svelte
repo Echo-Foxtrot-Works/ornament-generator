@@ -4,7 +4,7 @@
   import "#lib/atomm/atomm-design.css";
   import "#lib/studio/studio.css";
   import { connectAtomm } from "#lib/atomm/atomm-bridge.ts";
-  import { atommExport, boxSvg, downloadFiles, studioFilename } from "#lib/atomm/export.ts";
+  import { atommExport, boxSvg, downloadFiles, setFilename, studioFilename } from "#lib/atomm/export.ts";
   import { t, tm } from "#lib/i18n/i18n.ts";
   import Alert from "#lib/studio/Alert.svelte";
   import { download, svgBlob, zipBlob } from "#lib/studio/download.ts";
@@ -14,7 +14,7 @@
   import ParamCards from "#lib/studio/ParamCards.svelte";
   import Preview3D from "#lib/studio/Preview3D.svelte";
   import PropCard from "#lib/studio/PropCard.svelte";
-  import { safeFileName, StudioState } from "#lib/studio/studio.svelte.ts";
+  import { StudioState } from "#lib/studio/studio.svelte.ts";
   import Tips from "#lib/studio/Tips.svelte";
   import ZoomMenu from "#lib/studio/ZoomMenu.svelte";
 
@@ -283,19 +283,20 @@
   /** What the last export did, in words fixed when it happened: the ornament it names is the one that was sent, whatever is selected since. */
   let exportNote = $state<string>();
   let exportedItem = "";
+  let exportedFiles = 0;
   onMount(() => {
     if (!onPlatform) return;
     const slow = window.setTimeout(() => (platformSlow = true), 8_000);
     const disconnect = connectAtomm(
       (intent) => {
         exportedItem = shownLabel;
-        return atommExport(studio, intent, box);
+        return atommExport(studio, intent, box, (count) => (exportedFiles = count));
       },
       () => (platformReady = true),
       (update) => {
         if (update.phase === "preparing") exportNote = t("export.preparing");
         else if (update.phase === "error") exportNote = update.message;
-        else exportNote = update.intent === "openInStudio" ? t("export.sent", { item: exportedItem }) : t("export.ready", { count: update.fileCount });
+        else exportNote = update.intent === "openInStudio" ? t("export.sent", { item: exportedItem }) : t("export.ready", { count: exportedFiles });
       },
     );
     return () => {
@@ -308,7 +309,7 @@
   }
   function downloadSet() {
     if (!studio.settled) return;
-    download(`${safeFileName(studio.title)}-set.zip`, zipBlob(studio.package(entries)));
+    download(setFilename(studio), zipBlob(studio.package(entries)));
   }
 
   let tips: Tips;
