@@ -283,19 +283,20 @@
   /** What the last export did, in words fixed when it happened: the ornament it names is the one that was sent, whatever is selected since. */
   let exportNote = $state<string>();
   let exportedItem = "";
+  let exportedFiles = 0;
   onMount(() => {
     if (!onPlatform) return;
     const slow = window.setTimeout(() => (platformSlow = true), 8_000);
     const disconnect = connectAtomm(
       (intent) => {
         exportedItem = shownLabel;
-        return atommExport(studio, intent, box);
+        return atommExport(studio, intent, box, (count) => (exportedFiles = count));
       },
       () => (platformReady = true),
       (update) => {
         if (update.phase === "preparing") exportNote = t("export.preparing");
         else if (update.phase === "error") exportNote = update.message;
-        else exportNote = update.intent === "openInStudio" ? t("export.sent", { item: exportedItem }) : t("export.ready", { count: update.fileCount });
+        else exportNote = update.intent === "openInStudio" ? t("export.sent", { item: exportedItem }) : t("export.ready", { count: exportedFiles });
       },
     );
     return () => {

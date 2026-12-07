@@ -34,8 +34,9 @@ export function setFilename(studio: StudioState): string {
  * - Download: the full set as one ZIP, the same one the standalone studio saves.
  *   Handed over as a list, the platform zips the files itself: flat, so the
  *   README's folders are not there, and named after the first file ("README.zip").
+ *   `zipped` is told how many files the ZIP holds.
  */
-export function atommExport(studio: StudioState, intent: ExportIntent, box?: BoxPlan): AtommExportFile | AtommExportFile[] {
+export function atommExport(studio: StudioState, intent: ExportIntent, box?: BoxPlan, zipped?: (files: number) => void): AtommExportFile | AtommExportFile[] {
   const plan = studio.current;
   // Refuse rather than export the course that was on screen before: see `StudioState.settled`.
   if (!plan || !studio.settled) throw new Error(t("export.nothing"));
@@ -45,5 +46,8 @@ export function atommExport(studio: StudioState, intent: ExportIntent, box?: Box
     return { filename: studioFilename(studio), blob: new Blob([boxSvg(studio, box)], { type: MIME.svg }) };
   }
   if (intent === "openInStudio") return { filename: studioFilename(studio), blob: new Blob([ornamentSvg(plan, { kerfMm: studio.frame.kerfMm, credit: studio.attribution })], { type: MIME.svg }) };
-  return { filename: setFilename(studio), blob: zipBlob(studio.package()) };
+  const files = studio.package();
+  // The platform sees one file; the person is told how many are inside it.
+  zipped?.(files.length);
+  return { filename: setFilename(studio), blob: zipBlob(files) };
 }
