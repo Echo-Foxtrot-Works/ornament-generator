@@ -109,6 +109,10 @@ On a disc or a bauble (a round window) the plaque sits at the foot, its lower ed
 
 No two areas to be coloured touch or cross, since a patch inside two outlines has no colour of its own. Hazards keep 0.6 mm off the green and the tee; where sand and water meet, which happens once small bunkers are drawn larger than life, the bunker keeps its shape and the water is drawn round it at the same distance. A test checks every pair on several seeded courses.
 
+Where the map has a hole's mown rough, its edge is scored on the back plate (the `rough` engraving) and the trees stand outside it. The rough takes no part in fitting the hole and is widened by as much as the fairway is, so the band between the two keeps its true width; the line stops where the rough runs out of the window. The lid does not draw it.
+
+Tee, fairway and green are one piece, joined along the line of play where the map has rough between them. That join is marked as an area of its own (`carry`, material `rough`) to be coloured as rough, so the fairway keeps its mapped outline; a patch under 1.5 mm² is left as fairway.
+
 The hole is fitted to the room above the plaque and drawn smaller, in steps, until all of it lies inside the ring with rough to spare; a second green mapped beyond the first can still fall under a round or pointed rim and is then left out. The "Dyed wood" palette previews this as a red rim, green rough, bare-wood fairway and plaque, and marker colours: yellow sand, blue water, green greens, red tees.
 
 `composeHole` (`hole.ts`) is the earlier, built-up composition: a caption band and the fairway bridged to the ring by a spine, hazards inlaid, green and tee raised, trees on the back. The module no longer calls it; it and its tests remain, and a test still builds every hole of several seeded courses with it on the four classic shapes.
@@ -122,6 +126,7 @@ The hole is fitted to the room above the plaque and drawn smaller, in steps, unt
 - Each hole gets one green, the one nearest the end of its line. A green or fairway that two holes plainly share (common on links courses) goes to both; a shared fairway is trimmed to a band along each hole's own line, because the whole field would dwarf the hole.
 - A fairway is matched by its outline, not its centre, so a dogleg mapped as a straight line keeps its curved fairway.
 - An outline mapped as a multipolygon in several ways is joined into rings.
+- Mown rough (`golf=rough`) goes to a hole the way a fairway does, cut to a band 60 m either side of the hole's line: some courses map all their rough as one area. It is optional in `HoleModel`; an invented course has none.
 - A club with repeated hole numbers (27 or 36 holes in loops) is numbered loop by loop. More than 36 holes are cut to the first 36, and `CourseModel.notice` says so; the studio shows it.
 - Past eighteen, only whole nines count. A nineteenth hole on the map is a bye or practice hole, not part of the round, so 19 to 26 holes are read as 18 and 28 to 35 as 27, with the same notice. Courses of fewer than 18 keep every hole: twelve-hole courses exist.
 - A hole with no green mapped gets a stand-in. A course with no `golf=hole` lines cannot be built, and the parser says so; many courses are mapped only as an outline.

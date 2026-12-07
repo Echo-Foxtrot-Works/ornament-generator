@@ -9,6 +9,8 @@ export interface FittedHole {
   greens: Polygon[];
   bunkers: Polygon[];
   water: Polygon[];
+  /** The mown rough round the hole at the hole's own scale, where it is mapped. It takes no part in the fit: what does not fit is cut off. */
+  rough: Polygon[];
 }
 
 /**
@@ -79,7 +81,7 @@ export function fitHole(hole: HoleModel, box: Bounds): FittedHole {
 
   // The scale comes from the hole itself: the line of play, tees, fairways and greens.
   const played = polygonBounds([...hole.tees, ...hole.fairways, ...hole.greens, { outer: hole.centreline, holes: [] }].map((polygon) => mapPolygon(polygon, upright)));
-  if (!Number.isFinite(played.minX)) return { centreline: [], tees: [], fairways: [], greens: [], bunkers: [], water: [] };
+  if (!Number.isFinite(played.minX)) return { centreline: [], tees: [], fairways: [], greens: [], bunkers: [], water: [], rough: [] };
   const hazards = polygonBounds([...hole.bunkers, ...hole.water].map((polygon) => mapPolygon(polygon, upright)));
   const extent: Bounds = {
     minX: Math.min(played.minX, Math.max(hazards.minX, played.minX - HAZARD_MARGIN_M)),
@@ -109,5 +111,6 @@ export function fitHole(hole: HoleModel, box: Bounds): FittedHole {
     greens,
     bunkers: placed(hole.bunkers, MINIMUM_RADIUS_MM.bunker).map((bunker) => clearOf(playedTo, bunker)),
     water: placed(hole.water, MINIMUM_RADIUS_MM.water).map((pond) => clearOf(playedTo, pond)),
+    rough: (hole.rough ?? []).map((polygon) => mapPolygon(polygon, place)),
   };
 }

@@ -284,4 +284,29 @@ describe("parseOsmCourse on awkward mapping", () => {
     expect(course.holes[0]!.fairways).toHaveLength(1);
     expect(polygonArea(course.holes[0]!.fairways)).toBeCloseTo(40 * 200, -1);
   });
+
+  it("gives a hole the mown rough mapped round it, and only a strip of rough that covers the course", () => {
+    const holes = [way({ golf: "hole", ref: "1", par: "4" }, [at(0, 0), at(0, 360)]), way({ golf: "hole", ref: "2", par: "4" }, [at(400, 0), at(400, 360)])];
+    const mown = (east: number) => [at(east - 35, -20), at(east + 35, -20), at(east + 35, 390), at(east - 35, 390), at(east - 35, -20)];
+    const own = parseOsmCourse({ elements: [...holes, way({ golf: "rough" }, mown(0)), way({ golf: "rough" }, mown(400))] }, "Fallback");
+    for (const hole of own.holes) {
+      // Each hole has its own, whole: 70 m by 410 m.
+      expect(hole.rough).toHaveLength(1);
+      expect(polygonArea(hole.rough!)).toBeCloseTo(70 * 410, -2);
+      expect(polygonBounds(hole.rough!).minX).toBeCloseTo(hole.centreline[0]!.x - 35, 0);
+    }
+
+    // One area over the whole course, a kilometre across: each hole takes the band beside its own line.
+    const field = [at(-300, -300), at(700, -300), at(700, 700), at(-300, 700), at(-300, -300)];
+    const shared = parseOsmCourse({ elements: [...holes, way({ golf: "rough" }, field)] }, "Fallback");
+    for (const hole of shared.holes) {
+      const bounds = polygonBounds(hole.rough!);
+      expect(bounds.maxX - bounds.minX).toBeCloseTo(120, 0);
+      expect(bounds.maxY - bounds.minY).toBeCloseTo(360 + 120, 0);
+    }
+
+    // None mapped, none invented; and rough far from any hole is nobody's.
+    expect(parseOsmCourse({ elements: holes }, "Fallback").holes.every((hole) => hole.rough!.length === 0)).toBe(true);
+    expect(parseOsmCourse({ elements: [...holes, way({ golf: "rough" }, box(-400, 200, 20))] }, "Fallback").holes.every((hole) => hole.rough!.length === 0)).toBe(true);
+  });
 });

@@ -285,11 +285,70 @@ describe("composeLayeredHole", () => {
     const { plan } = build(pond);
     const piece = plan.pieces.filter((candidate) => candidate.id.startsWith("hole"));
     expect(piece).toHaveLength(1);
-    expect(piece[0]!.paints.map((paint) => `${paint.id}:${paint.material}`).sort()).toEqual(["bunker:sand", "green:green", "tee:tee", "water:water"]);
+    expect(piece[0]!.paints.map((paint) => `${paint.id}:${paint.material}`).sort()).toEqual(["bunker:sand", "carry:rough", "green:green", "tee:tee", "water:water"]);
     // The piece reaches out to take them in, so none of the colour has to go on dyed wood.
     for (const paint of piece[0]!.paints) expect(polygonArea(clipPolygons(paint.polygons, piece[0]!.polygons, "difference")), paint.id).toBeLessThan(1e-6);
     // The flag is scored on the green, on that same piece.
     const green = polygonBounds(piece[0]!.paints.find((paint) => paint.id === "green")!.polygons);
     expect(piece[0]!.scores.some((line) => line.length === 4 && line.every((point) => point.x >= green.minX - 1 && point.x <= green.maxX + 3 && point.y >= green.minY - 4 && point.y <= green.maxY + 1))).toBe(true);
+  });
+
+  it("scores the edge of the mown rough on the back plate and keeps the trees outside it", () => {
+    const parts = { par: 4 as const, yards: 400, tees: [box(0, 0, 6)], fairways: [box(0, 190, 16, 120)], greens: [box(0, 360, 10)] };
+    const line = [{ x: 0, y: 0 }, { x: 0, y: 360 }];
+    const bare = build(hole(line, parts));
+    const mown = build(hole(line, { ...parts, rough: [box(0, 180, 60, 210)] }));
+
+    // No rough on the map: nothing is drawn for it, and the hole is fitted as before.
+    expect(bare.design.engravings.some((engraving) => engraving.id === "rough")).toBe(false);
+    const piece = (built: typeof bare) => built.design.regions.find((region) => region.id === "hole")!.polygons;
+    expect(piece(mown)).toEqual(piece(bare));
+
+    const edge = mown.design.engravings.find((engraving) => engraving.id === "rough")!;
+    expect(edge).toMatchObject({ layer: "back", kind: "line" });
+    const points = edge.paths.flat();
+    expect(points.length).toBeGreaterThan(20);
+    // Scored where the back plate shows: inside the window, and not under the hole or the plaque.
+    const glued = [...piece(mown), ...mown.design.regions.find((region) => region.id === "plaque")!.polygons];
+    for (const point of points) {
+      expect(pointInPolygons(point, mown.plan.frame.window)).toBe(true);
+      expect(pointInPolygons(point, offsetPolygons(glued, -0.1))).toBe(false);
+    }
+    // It goes round the hole: wider than the fairway piece on both sides.
+    const [outline, ground] = [polygonBounds([{ outer: points, holes: [] }]), polygonBounds(piece(mown))];
+    expect(outline.minX).toBeLessThan(ground.minX - 1);
+    expect(outline.maxX).toBeGreaterThan(ground.maxX + 1);
+
+    // The trees stand outside it: beside the hole, none between the fairway and the scored edge. Without
+    // the rough some do.
+    const beside = (built: typeof bare) =>
+      built.design.engravings.find((engraving) => engraving.id === "trees")!.paths.map((tree) => ringCentroid(tree.slice(0, -1))).filter((centre) => centre.y > ground.minY && centre.y < ground.maxY && centre.x > outline.minX && centre.x < outline.maxX);
+    expect(mown.design.engravings.find((engraving) => engraving.id === "trees")!.paths.length).toBeGreaterThan(0);
+    expect(beside(bare).length).toBeGreaterThan(0);
+    expect(beside(mown)).toEqual([]);
+  });
+
+  it("marks the join between tee and fairway to be coloured as rough, and none where the fairway runs from the tee", () => {
+    const line = [{ x: 0, y: 0 }, { x: 0, y: 360 }];
+    const parts = { par: 4 as const, yards: 400, tees: [box(0, 0, 6)], greens: [box(0, 360, 10)] };
+    const carried = build(hole(line, { ...parts, fairways: [box(0, 250, 16, 90)] }));
+    const piece = carried.plan.pieces.filter((candidate) => candidate.id.startsWith("hole"));
+    // Still one piece: the join is wood, as before.
+    expect(piece).toHaveLength(1);
+    const of = (id: string) => piece[0]!.paints.filter((paint) => paint.id === id).flatMap((paint) => paint.polygons);
+    expect(piece[0]!.paints.find((paint) => paint.id === "carry")!.material).toBe("rough");
+    // It lies between the tee and the fairway, on the piece, clear of the tee by the fairway left showing round it.
+    const [carry, tee, green] = [polygonBounds(of("carry")), polygonBounds(of("tee")), polygonBounds(of("green"))];
+    expect(carry.maxY).toBeLessThan(tee.minY - 1);
+    expect(carry.minY).toBeGreaterThan(green.maxY + 10);
+    expect(polygonArea(clipPolygons(of("carry"), piece[0]!.polygons, "difference"))).toBeLessThan(1e-6);
+    expect(polygonArea(clipPolygons(offsetPolygons(of("carry"), 1), of("tee"), "intersection"))).toBe(0);
+    // 160 m of a 360 m hole is carry: a strip 4 mm wide and well over a centimetre long.
+    expect(polygonArea(of("carry"))).toBeGreaterThan(40);
+
+    // A fairway that starts at the tee and ends at the green leaves nothing to carry.
+    const joined = build(hole(line, { ...parts, fairways: [box(0, 180, 16, 180)] }));
+    expect(joined.design.regions.some((region) => region.id === "carry")).toBe(false);
+    expect(joined.plan.warnings).toEqual([]);
   });
 });

@@ -17,6 +17,12 @@ export interface HoleModel {
   greens: Polygon[];
   bunkers: Polygon[];
   water: Polygon[];
+  /**
+   * The mown rough round the hole, where the source maps it: the ground between
+   * the fairway and the trees. Unset or empty when it does not; the hole is
+   * then drawn with rough all round it, as far as the ornament's rim.
+   */
+  rough?: Polygon[];
 }
 
 export interface CourseModel {
