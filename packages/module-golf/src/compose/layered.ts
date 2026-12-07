@@ -23,6 +23,10 @@ const MOWN_CLEAR_MM = 0.6;
 const MOWN_MARGIN_MM = 1.5;
 /** Trees stand at least this far outside the mown rough. */
 const MOWN_TREES_MM = 1.6;
+/** A cart path is scored in dashes of this length with this much between them, and trees keep this far off it. */
+const PATH_DASH_MM = 1.3;
+const PATH_GAP_MM = 0.8;
+const PATH_TREES_MM = 1.4;
 /** The em of the panel's engraved lines, as a fraction of the window's height. */
 const LINE_SIZE = 0.05;
 /**
@@ -53,6 +57,31 @@ const DESCENT = 0.25;
 const PANEL_FLOOR_WIDTH = 0.5;
 /** The smallest the hole is drawn to bring it inside the rim, as a fraction of the room it is first given. */
 const SMALLEST_FIT = 0.5;
+
+/** A line cut into dashes of `dash` with `gap` between them, measured along it. A last piece too short to see is left out. */
+function dashed(path: Point2D[], dash: number, gap: number): Point2D[][] {
+  const pieces: Point2D[][] = [];
+  let current: Point2D[] = [path[0]!];
+  let left = dash;
+  let drawing = true;
+  for (let index = 1; index < path.length; index += 1) {
+    let from = path[index - 1]!;
+    const to = path[index]!;
+    let length = Math.hypot(to.x - from.x, to.y - from.y);
+    while (length > left) {
+      from = { x: from.x + ((to.x - from.x) * left) / length, y: from.y + ((to.y - from.y) * left) / length };
+      length -= left;
+      if (drawing) pieces.push([...current, from]);
+      drawing = !drawing;
+      current = [from];
+      left = drawing ? dash : gap;
+    }
+    left -= length;
+    if (drawing) current.push(to);
+  }
+  if (drawing && current.length >= 2 && dash - left >= dash / 3) pieces.push(current);
+  return pieces;
+}
 
 /**
  * One hole built up on a standard ornament, under its number on a plaque too
@@ -247,16 +276,23 @@ export function composeLayeredHole(hole: HoleModel, options: ComposeOptions, fra
   // The line is drawn only where the back plate shows, and simply stops where the rough runs out of the window.
   // The rough is widened by as much as the fairway is, so the band between their edges keeps its true width:
   // at its own scale it would all but vanish under a fairway drawn larger than life.
+  const shown = clipPolygons(offsetPolygons(view, -MOWN_EDGE_MM), unionPolygons(offsetPolygons(ground, MOWN_CLEAR_MM), offsetPolygons(banner, MOWN_CLEAR_MM)), "difference");
   const mown = fitted.rough.length && ground.length ? cuttable(unionPolygons(offsetPolygons(fitted.rough, FAIRWAY_GROW * height), offsetPolygons(ground, MOWN_MARGIN_MM))).map((polygon) => solid(polygon.outer)) : [];
   if (mown.length) {
-    const shown = clipPolygons(offsetPolygons(view, -MOWN_EDGE_MM), unionPolygons(offsetPolygons(ground, MOWN_CLEAR_MM), offsetPolygons(banner, MOWN_CLEAR_MM)), "difference");
     const edge = clipLines(mown.map((polygon) => [...polygon.outer, polygon.outer[0]!]), shown);
     if (edge.length) engravings.push({ id: "rough", layer: "back", kind: "line", paths: edge });
   }
+  // The cart paths, where the map has them: scored on the back plate in dashes, as a map draws a path, so
+  // they are not taken for the edge of the rough they wander across.
+  const cartPaths = ground.length ? clipLines(fitted.paths, shown) : [];
+  if (cartPaths.length) engravings.push({ id: "paths", layer: "back", kind: "line", paths: cartPaths.flatMap((path) => dashed(path, PATH_DASH_MM, PATH_GAP_MM)) });
   // Trees fill the rough the ring leaves round the hole: clear of everything glued on it and of the ring's edge,
-  // and outside the mown rough, which is open ground.
+  // outside the mown rough, which is open ground, and off the paths. Where the map has the course's woods
+  // the trees stand in them and nowhere else: a hole on open prairie is left open.
   if (options.trees && ground.length) {
-    engravings.push({ id: "trees", layer: "back", kind: "line", paths: trees(hole, unionPolygons(offsetPolygons(ground, 2.4), offsetPolygons(banner, 2.4), offsetPolygons(mown, MOWN_TREES_MM)), polygonBounds(view), offsetPolygons(view, -2.6)) });
+    const occupied = unionPolygons(offsetPolygons(ground, 2.4), offsetPolygons(banner, 2.4), offsetPolygons(mown, MOWN_TREES_MM), strokeLines(cartPaths, PATH_TREES_MM));
+    const drawn = trees(hole, occupied, polygonBounds(view), offsetPolygons(view, -2.6), fitted.woods ? { woods: fitted.woods, planted: fitted.trees } : undefined);
+    if (drawn.length) engravings.push({ id: "trees", layer: "back", kind: "line", paths: drawn });
   }
   // The line along the rim is artwork by the time it leaves here, letter by letter; the planner cannot set type on a curve.
   if (rimText.length) engravings.push({ id: "details", layer: "frame", kind: "fill", paths: rimText });

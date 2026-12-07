@@ -37,7 +37,7 @@ A module reaches the network only through the `DataIO` it is handed. A `lookup` 
 
 - Artwork is clipped to the body; inlays to the window.
 - Anything narrower than `MIN_FEATURE_MM` (1.5 mm) is removed, and so is a hole too small to cut. A region that leaves nothing is reported as `empty-region`. A narrow slit open to an edge is not caught.
-- A region with `attach: "paint"` cuts nothing: it is an area of the pieces of its layer to colour by hand. Its outline is scored there and the area kept in `piece.paints` for the previews.
+- A region with `attach: "paint"` cuts nothing: it is an area of the pieces of its layer to colour by hand. Its outline is scored there and the area kept in `piece.paints` for the previews. What it leaves on a piece under 0.05 mm², where it only brushes the piece next door, is not marked.
 - A glued region with `overhang` is not trimmed to the body or the window.
 - The frame plate is the ring plus bridged regions, minus a pocket for each inlay. Only the largest connected part is kept; the rest is reported as `detached`.
 - Where loose regions on one layer overlap, the later one in the module's list keeps the area.
@@ -102,12 +102,14 @@ The whole box is plain wood, undyed: every piece wears `frame`, the stock the fa
 | Back plate | back | `rough` | The whole body, dyed green, with trees engraved where it shows |
 | Frame plate | frame, joined | `rim` | The ring and a panel across the foot, dyed red. Under the plaque it follows the plaque's shape, so all of the plaque has something to lie on |
 | Hole | frame, glued | `frame` | One piece of bare wood inside the ring: tee, fairway and green joined along the line of play, widened to take in every hazard |
-| Green, tee, bunkers, water | frame, `paint` | `green`, `tee`, `sand`, `water` | Not pieces. Outlines scored on the hole piece, to be coloured in with alcohol markers; the scored line stops the ink running. Small glued parts were hard to handle |
+| Green, tee, bunkers, water, the join from tee to fairway | frame, `paint` | `green`, `tee`, `sand`, `water`, `rough` | Not pieces. Outlines scored on the hole piece, to be coloured in with alcohol markers; the scored line stops the ink running. Small glued parts were hard to handle |
 | Plaque | accent, `overhang` | `lettering` | One piece of bare wood in the shape of "Hole 7", lying across the panel and out past the edge. Its face is a `fill` engraving of everything but the letters, with a scored line round each letter to clean its edge. Nothing is cut out of it |
 
 On a disc or a bauble (a round window) the plaque sits at the foot, its lower edge level with the bottom of the window, where the circle is far narrower than the words, so its corners hang over the edge. The course name, par and yards then follow the top of the ring under the hanger, letter by letter, as a `fill` engraving on the frame plate: the planner sets type only in straight lines. The line is shrunk to the arc it may use, 1.1 radians each way. On other shapes the plaque sits over a straight engraved line, placed where the window is still half its width, and usually stays inside the body.
 
 No two areas to be coloured touch or cross, since a patch inside two outlines has no colour of its own. Hazards keep 0.6 mm off the green and the tee; where sand and water meet, which happens once small bunkers are drawn larger than life, the bunker keeps its shape and the water is drawn round it at the same distance. A test checks every pair on several seeded courses.
+
+Trees are invented only when the map says nothing about them. Where it has the course's woods, trees are scattered inside them and one stands at each single mapped tree; a hole on open ground gets none. Cart paths are scored on the back plate in dashes (`paths`), and trees keep off them.
 
 Where the map has a hole's mown rough, its edge is scored on the back plate (the `rough` engraving) and the trees stand outside it. The rough takes no part in fitting the hole and is widened by as much as the fairway is, so the band between the two keeps its true width; the line stops where the rough runs out of the window. The lid does not draw it.
 
@@ -126,6 +128,9 @@ The hole is fitted to the room above the plaque and drawn smaller, in steps, unt
 - Each hole gets one green, the one nearest the end of its line. A green or fairway that two holes plainly share (common on links courses) goes to both; a shared fairway is trimmed to a band along each hole's own line, because the whole field would dwarf the hole.
 - A fairway is matched by its outline, not its centre, so a dogleg mapped as a straight line keeps its curved fairway.
 - An outline mapped as a multipolygon in several ways is joined into rings.
+- A tee belongs to the hole whose line starts within 60 m of it. One further up, a forward tee, belongs to the hole whose line it stands within 25 m of, in that line's first half; the next hole's tees stand by the green, at the other end.
+- Cart paths (`golf=cartpath`) are cut to the stretch within 45 m of each hole's line.
+- Woods (`natural=wood` or `landuse=forest`, as ways) and single trees (`natural=tree`) are not golf features; the course API fetches them with the course. A course has its trees mapped when it has a wood, or five single trees a hole. Each hole then gets the woods and trees within 300 m of its line, possibly none: `woods` set and empty means open ground. With nothing mapped, or an answer cached before the API fetched them, `woods` is unset and the trees are invented as before.
 - Mown rough (`golf=rough`) goes to a hole the way a fairway does, cut to a band 60 m either side of the hole's line: some courses map all their rough as one area. It is optional in `HoleModel`; an invented course has none.
 - A club with repeated hole numbers (27 or 36 holes in loops) is numbered loop by loop. More than 36 holes are cut to the first 36, and `CourseModel.notice` says so; the studio shows it.
 - Past eighteen, only whole nines count. A nineteenth hole on the map is a bye or practice hole, not part of the round, so 19 to 26 holes are read as 18 and 28 to 35 as 27, with the same notice. Courses of fewer than 18 keep every hole: twelve-hole courses exist.

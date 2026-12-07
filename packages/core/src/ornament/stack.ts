@@ -10,6 +10,8 @@ import { buildFrame, MIN_FEATURE_MM, type FrameGeometry } from "./frame.ts";
 const SPECK_MM2 = (2 * MIN_FEATURE_MM) ** 2;
 /** How far an edge a module drew may be moved to give it fewer points: well under the width of a cut. */
 const POINT_TOLERANCE_MM = 0.02;
+/** An area to colour smaller than this on a piece, in square millimetres, is not marked on it: no pen has a tip that fine. */
+const PAINT_MIN_MM2 = 0.05;
 /** An accent piece needs at least this share of its area resting on the layer below. */
 const MIN_SUPPORT = 0.5;
 
@@ -255,7 +257,9 @@ export function planOrnament(design: OrnamentDesign, config: FrameConfigV1): Orn
     const drawn = simplifyPolygons(region.polygons, POINT_TOLERANCE_MM);
     let landed = false;
     for (const piece of pieces.filter((candidate) => candidate.layer === region.layer)) {
-      const area = clipPolygons(drawn, piece.polygons, "intersection");
+      // An area that only brushes the edge of the piece next door leaves a sliver there: nothing to colour, and
+      // its outline would be scored as a stray mark.
+      const area = clipPolygons(drawn, piece.polygons, "intersection").filter((polygon) => polygonArea([polygon]) >= PAINT_MIN_MM2);
       if (!area.length) continue;
       landed = true;
       piece.paints.push({ id: region.id, material: region.material, polygons: area });

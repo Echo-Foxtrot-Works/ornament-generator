@@ -11,6 +11,10 @@ export interface FittedHole {
   water: Polygon[];
   /** The mown rough round the hole at the hole's own scale, where it is mapped. It takes no part in the fit: what does not fit is cut off. */
   rough: Polygon[];
+  /** Cart paths, woods and single trees, placed like the rough. `woods` is unset when the source says nothing about trees. */
+  paths: Point2D[][];
+  woods?: Polygon[];
+  trees: Point2D[];
 }
 
 /**
@@ -81,7 +85,7 @@ export function fitHole(hole: HoleModel, box: Bounds): FittedHole {
 
   // The scale comes from the hole itself: the line of play, tees, fairways and greens.
   const played = polygonBounds([...hole.tees, ...hole.fairways, ...hole.greens, { outer: hole.centreline, holes: [] }].map((polygon) => mapPolygon(polygon, upright)));
-  if (!Number.isFinite(played.minX)) return { centreline: [], tees: [], fairways: [], greens: [], bunkers: [], water: [], rough: [] };
+  if (!Number.isFinite(played.minX)) return { centreline: [], tees: [], fairways: [], greens: [], bunkers: [], water: [], rough: [], paths: [], trees: [] };
   const hazards = polygonBounds([...hole.bunkers, ...hole.water].map((polygon) => mapPolygon(polygon, upright)));
   const extent: Bounds = {
     minX: Math.min(played.minX, Math.max(hazards.minX, played.minX - HAZARD_MARGIN_M)),
@@ -112,5 +116,8 @@ export function fitHole(hole: HoleModel, box: Bounds): FittedHole {
     bunkers: placed(hole.bunkers, MINIMUM_RADIUS_MM.bunker).map((bunker) => clearOf(playedTo, bunker)),
     water: placed(hole.water, MINIMUM_RADIUS_MM.water).map((pond) => clearOf(playedTo, pond)),
     rough: (hole.rough ?? []).map((polygon) => mapPolygon(polygon, place)),
+    paths: (hole.paths ?? []).map((path) => path.map(place)),
+    ...(hole.woods ? { woods: hole.woods.map((polygon) => mapPolygon(polygon, place)) } : {}),
+    trees: (hole.trees ?? []).map(place),
   };
 }
