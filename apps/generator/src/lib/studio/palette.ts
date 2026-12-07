@@ -38,6 +38,9 @@ export const PALETTES: readonly Palette[] = [
 
 export const FALLBACK_COLOUR = "#999999";
 
+/** The wall a laser leaves where it cuts: charred, a very dark brown rather than black, whatever the face is dyed or painted. */
+export const BURNT_EDGE_COLOUR = "#2a1a11";
+
 /**
  * The colour engraving shows in on a piece. The back plate, the rough and the rim
  * are the dark materials of every palette, whichever plate wears them.
