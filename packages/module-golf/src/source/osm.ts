@@ -86,6 +86,12 @@ const FAIRWAY_REACH_M = { green: 80, tee: 300 };
 const FAIRWAY_OVERRUN_M = 30;
 /** How far to the side of the straight line from tees to green a fairway may swing, as a share of that line's length. */
 const DOGLEG_SWING = 0.6;
+/**
+ * Which tees with no green of their own a hole takes for its own, by where they stand from its back tee:
+ * no further `behind` it, and no further to the side than `aside` plus `spread` of that; or within
+ * `ahead` of the first half of its line.
+ */
+const TEE_ROW_M = { behind: 100, aside: 40, spread: 0.4, ahead: 40 };
 /** How far the middle of a hole's second fairway may lie from the line drawn through its first and still bend it. */
 const SECOND_FAIRWAY_REACH_M = 40;
 /** How much longer than the straight line from tee to green a hole's line may be: a sharp dogleg adds a quarter. */
@@ -383,10 +389,17 @@ function liesBetween(fairway: Area, from: Point2D, to: Point2D): boolean {
  * the middle of the green. Tees and greens that find no partner are left out:
  * a practice green has no tee. `areas` must already be sorted by position.
  *
+ * Between the second step and the third, and again after it, tees left
+ * without a green join the hole they stand behind or on (see `adoptTees`), so
+ * that a hole starts at its back tee and a forward tee is not taken for a
+ * hole of its own.
+ *
  * Returns the holes, which of them each tee belongs to, and the holes in the
  * order they are walked: after each green, the nearest tee not yet played,
  * starting from the clubhouse where one is mapped and otherwise from the tee
- * that lies farthest from every other hole's green, the one nobody walks to.
+ * that lies farthest from every other hole's green, the one nobody walks to;
+ * then mended so that no run of holes could be played elsewhere in the round
+ * for less walking.
  */
 function inferHoles(areas: Area[], pins: { point: Point2D; ref: number }[], clubhouses: Point2D[]): { drafts: Draft[]; teeOwners: Map<Area, Draft>; walk: Draft[] } {
   const greens = areas.filter((area) => area.kind === "greens");
@@ -457,14 +470,8 @@ function inferHoles(areas: Area[], pins: { point: Point2D; ref: number }[], club
     placed.add(fairway);
   }
 
-  const longest = fairways.length ? INFERRED_LENGTH_M.par3 : INFERRED_LENGTH_M.max;
-  const bare = groups
-    .flatMap((group) => candidates.filter((green) => playable(group, green) && length(group, green) <= longest).map((green) => ({ group, green })))
-    .sort((a, b) => length(a.group, a.green) - length(b.group, b.green) || byPosition(a.group.centre, b.group.centre) || byPosition(a.green.centre, b.green.centre));
-  for (const { group, green } of bare) if (!paired.has(group) && !paired.has(green)) pair(group, green);
-
-  const teeOwners = new Map<Area, Draft>();
-  const drafts = pairs.map(({ group, green, fairways: played }): Draft => {
+  /** A hole's line of play: from its back tee through its fairways to the middle of its green. */
+  function lineOf({ group, green, fairways: played }: (typeof pairs)[number]): Point2D[] {
     // The back tee: holes are measured from it, and a mapped hole line starts there.
     const back = [...group.tees].sort((a, b) => between(b.centre, green.centre) - between(a.centre, green.centre))[0]!;
     const progress = (point: Point2D) => (point.x - back.centre.x) * (green.centre.x - back.centre.x) + (point.y - back.centre.y) * (green.centre.y - back.centre.y);
@@ -478,6 +485,51 @@ function inferHoles(areas: Area[], pins: { point: Point2D; ref: number }[], club
       const bent = [...centreline, centre].sort((a, b) => progress(a) - progress(b));
       if (lineLength(bent) <= between(back.centre, green.centre) * LONGEST_DETOUR) centreline = bent;
     }
+    return centreline;
+  }
+
+  /**
+   * Gives tees that found no green to the hole they stand on. A fairway pairs with the tees nearest it, the
+   * forward ones, and a long row of tees is several groups: the rest stand behind those, in line with the
+   * hole, or a little way up it. Each one taken moves the hole's start back, so a row is taken tee by tee.
+   * Numbered tees take no part: they say themselves whose they are.
+   */
+  function adoptTees(): void {
+    for (let grown = true; grown; ) {
+      grown = false;
+      for (const group of groups) {
+        if (paired.has(group)) continue;
+        const takers = pairs.flatMap((hole) => {
+          // Tees that carry the hole's number are all of its tees: whoever numbered them left this one out.
+          if (group.ref !== undefined || hole.group.ref !== undefined) return [];
+          const path = lineOf(hole);
+          const [start, next] = path as [Point2D, Point2D];
+          const along = ((group.centre.x - start.x) * (next.x - start.x) + (group.centre.y - start.y) * (next.y - start.y)) / between(start, next);
+          const aside = Math.abs((group.centre.x - start.x) * (next.y - start.y) - (group.centre.y - start.y) * (next.x - start.x)) / between(start, next);
+          const behind = along < 0 && -along <= TEE_ROW_M.behind && aside <= TEE_ROW_M.aside + -along * TEE_ROW_M.spread;
+          const ahead = distanceToStart(group.centre, path, FORWARD_TEE_SHARE) <= TEE_ROW_M.ahead;
+          return behind || ahead ? [{ hole, distance: between(group.centre, start) }] : [];
+        });
+        const taker = takers.sort((a, b) => a.distance - b.distance || byPosition(a.hole.green.centre, b.hole.green.centre))[0];
+        if (!taker) continue;
+        taker.hole.group.tees.push(...group.tees);
+        paired.add(group);
+        grown = true;
+      }
+    }
+  }
+  adoptTees();
+  const longest = fairways.length ? INFERRED_LENGTH_M.par3 : INFERRED_LENGTH_M.max;
+  const bare = groups
+    .flatMap((group) => candidates.filter((green) => playable(group, green) && length(group, green) <= longest).map((green) => ({ group, green })))
+    .sort((a, b) => length(a.group, a.green) - length(b.group, b.green) || byPosition(a.group.centre, b.group.centre) || byPosition(a.green.centre, b.green.centre));
+  for (const { group, green } of bare) if (!paired.has(group) && !paired.has(green)) pair(group, green);
+  adoptTees();
+
+  const teeOwners = new Map<Area, Draft>();
+  const drafts = pairs.map((hole): Draft => {
+    const { group, green } = hole;
+    const centreline = lineOf(hole);
     const lengthM = lineLength(centreline);
     const draft: Draft = {
       ref: greenRef.get(green) ?? group.ref,
@@ -497,7 +549,32 @@ function inferHoles(areas: Area[], pins: { point: Point2D; ref: number }[], club
     walk.push(take(clubhouses.length ? fromClubhouse : fromAnyGreen));
   }
   while (waiting.length) walk.push(take((draft) => between(pinOf(walk.at(-1)!), teeOf(draft))));
-  return { drafts, teeOwners, walk };
+
+  // Taking the nearest tee each time strands the holes it passed over, and the round ends with a trek back
+  // for them. So the order is then mended: any run of holes is moved to wherever in the round it shortens the
+  // walking most, until no move shortens it. The first hole stays first, and a round ends back at the clubhouse.
+  const walking = (order: Draft[]) => {
+    const home = clubhouses.length ? Math.min(...clubhouses.map((clubhouse) => between(pinOf(order.at(-1)!), clubhouse))) : 0;
+    return order.slice(1).reduce((sum, draft, index) => sum + between(pinOf(order[index]!), teeOf(draft)), home);
+  };
+  let round = walk;
+  for (let mended = true; mended && round.length > 2; ) {
+    mended = false;
+    for (let from = 1; from < round.length && !mended; from += 1) {
+      for (let count = 1; from + count <= round.length && !mended; count += 1) {
+        const rest = [...round.slice(0, from), ...round.slice(from + count)];
+        for (let to = 1; to <= rest.length && !mended; to += 1) {
+          const moved = [...rest.slice(0, to), ...round.slice(from, from + count), ...rest.slice(to)];
+          // By a clear margin, so that rounding cannot send two orders of the same length back and forth.
+          if (walking(moved) < walking(round) - 1) {
+            round = moved;
+            mended = true;
+          }
+        }
+      }
+    }
+  }
+  return { drafts, teeOwners, walk: round };
 }
 
 /**

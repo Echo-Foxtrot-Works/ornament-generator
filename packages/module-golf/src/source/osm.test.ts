@@ -419,8 +419,9 @@ describe("parseOsmCourse on a course with no hole lines", () => {
     // A practice green with no tee is no hole.
     const course = parse(...pair, ...fairways, ...short, green(-200, 0), node({ golf: "clubhouse" }, -20, -20));
     const origin = course.holes[0]!.centreline[0]!;
-    expect(routes(course, origin)).toEqual([[[0, 0], [0, 350]], [[60, 350], [60, 0]], [[150, 360], [300, 360]]]);
-    expect(course.holes.map((hole) => [hole.number, hole.par, hole.centreline.length, hole.fairways.length])).toEqual([[1, 4, 3, 1], [2, 4, 3, 1], [3, 3, 2, 0]]);
+    // Played in the order that walks least and ends by the clubhouse: the short hole second, not last.
+    expect(routes(course, origin)).toEqual([[[0, 0], [0, 350]], [[150, 360], [300, 360]], [[60, 350], [60, 0]]]);
+    expect(course.holes.map((hole) => [hole.number, hole.par, hole.centreline.length, hole.fairways.length])).toEqual([[1, 4, 3, 1], [2, 3, 2, 0], [3, 4, 3, 1]]);
     const [, middle] = course.holes[0]!.centreline;
     expect([Math.round(middle!.x - origin.x), Math.round(middle!.y - origin.y)]).toEqual([0, 190]);
     expect(polygonArea(course.holes[0]!.fairways)).toBeCloseTo(30 * 220, -1);
@@ -496,6 +497,39 @@ describe("parseOsmCourse on a course with no hole lines", () => {
   it("does not bend a hole's line through a fairway that lies beside it", () => {
     const hole = parse(tee(0, 0), way({ golf: "fairway" }, rect(-15, 100, 15, 320)), way({ golf: "fairway" }, rect(60, 200, 90, 360)), green(0, 400)).holes[0]!;
     expect(hole.centreline.map((point) => Math.round(point.x - hole.centreline[0]!.x) + 0)).toEqual([0, 0, 0]);
+  });
+
+  it("starts a hole at its back tees when the fairway found only the forward ones", () => {
+    // A row of tees 150 m long, in two groups 60 m apart, and a tee 90 m up the hole beside its line.
+    const hole = parse(tee(0, 0), tee(0, 30), tee(0, 100), tee(20, 190), way({ golf: "fairway" }, rect(-15, 250, 15, 480)), green(0, 550)).holes[0]!;
+    expect(hole.tees).toHaveLength(4);
+    expect(hole.yards).toBe(Math.round(550 * 1.0936));
+    expect(hole.par).toBe(5);
+  });
+
+  it("does not give a stray forward tee a practice green to play to", () => {
+    // The tee 150 m up the first hole is nearer the practice green than any other; it is the hole's all the same.
+    const course = parse(tee(0, 0), tee(15, 150), way({ golf: "fairway" }, rect(-15, 200, 15, 330)), green(0, 400), green(110, 150));
+    expect(course.holes).toHaveLength(1);
+    expect(course.holes[0]!.tees).toHaveLength(2);
+  });
+
+  it("mends the walk so that no hole is left to trek back for", () => {
+    // After the first green the nearest tee is the third hole's, 50 m off; the second's is 120 m. Taking the
+    // nearest means walking back across the course for the hole passed over, and further home at the end.
+    const course = parse(
+      tee(0, 0),
+      way({ golf: "fairway" }, rect(-15, 120, 15, 330)),
+      green(0, 400),
+      tee(0, 520),
+      way({ golf: "fairway" }, rect(120, 505, 380, 535)),
+      green(400, 520),
+      tee(50, 400),
+      way({ golf: "fairway" }, rect(120, 385, 380, 415)),
+      green(450, 400),
+      node({ golf: "clubhouse" }, -30, -30),
+    );
+    expect(routes(course, course.holes[0]!.centreline[0]!)).toEqual([[[0, 0], [0, 400]], [[0, 520], [400, 520]], [[50, 400], [450, 400]]]);
   });
 
   it("still says so when there are no tees, no greens, or none far enough apart to be a hole", () => {
