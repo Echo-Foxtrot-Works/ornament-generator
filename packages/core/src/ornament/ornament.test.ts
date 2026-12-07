@@ -245,6 +245,24 @@ describe("planOrnament", () => {
     expect(adrift.warnings.map((warning) => `${warning.code}:${warning.regionId}`)).toEqual(["unsupported:banner"]);
   });
 
+  it("does not mark a sliver of an area to colour on the piece it only brushes", () => {
+    const plan = planOrnament({
+      regions: [
+        region("fairway", "frame", "glue", rectangle(-10, -30, 10, 20)),
+        region("tee", "frame", "glue", rectangle(10.5, -30, 20, 20)),
+        // All of it on the fairway piece but a strip two thousandths of a millimetre wide, which laps onto the tee piece.
+        region("pond", "frame", "paint", rectangle(0, -10, 10.502, 0)),
+      ],
+      engravings: [],
+      texts: [],
+    }, disc);
+    const [fairway, tee] = [plan.pieces.find((candidate) => candidate.id === "fairway")!, plan.pieces.find((candidate) => candidate.id === "tee")!];
+    expect(fairway.paints.map((paint) => paint.id)).toEqual(["pond"]);
+    expect(tee.paints).toEqual([]);
+    expect(tee.scores).toEqual([]);
+    expect(plan.warnings).toEqual([]);
+  });
+
   it("marks an area to colour by hand on the pieces of its layer, scored round, and cuts nothing for it", () => {
     const plan = planOrnament({
       regions: [

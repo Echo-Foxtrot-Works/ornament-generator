@@ -1,54 +1,87 @@
-# Atomm listing (draft)
+# Atomm listing
 
 Not submitted. See [review-readiness.md](review-readiness.md) for what blocks submission.
 
-**Name:** Golf Hole Ornaments
+The fields below are the ones Atomm's publish form asks for ([docs/publish](https://dev.atomm.com/docs/publish), read 2026-12-06): a title when the app is created, then a card title, a short description, a detailed description, a cover, a photograph of a real cut item, and at least one craft. The form has no tags and no licence picker; the docs state no length limit for any text field.
 
-**Generator code:** `golf-hole-ornaments`
+## Name
 
-**Category:** 3D & Relief Crafts › Relief & Layered Art
+**Title at "Create App":** Golf Course Ornaments
 
-**Tags:** Laser Cut, Engraving
+The platform derives the permanent name in the URL from this title (expected: `golf-course-ornaments`). It cannot be changed afterwards, so check the derived name before confirming.
 
-**Short description** (shown on the card)
+**Card title:** Golf Course Ornaments
 
-Turn every hole of a golf course into a layered Christmas ornament. Search a real club or invent a course, then export cut files for one ornament or the full set.
+Alternatives, if the name is taken: *Golf Hole Ornaments*, *Fairway Ornaments*, *Golf Course Keepsake Set*.
 
-**Description**
+## Crafts
 
-A keepsake for the golfer on your list: one ornament per hole, with the fairway, green, bunkers and water as separate layers.
+Laser › Cutting, Laser › Engraving
 
-What it makes
-• A layered ornament for each hole: a rim with the course details, the hole in bare wood with green, tee, bunkers and water scored for colouring, and the hole's number on an engraved plaque across the front
-• Bunkers and water inlaid flush with the fairway
-• A full set for the course: 9, 18 or however many holes it has, up to 36
-• Real courses: search by club name and load the layout from OpenStreetMap
-• Invented courses from a seed, so every one is different and repeatable
+## Short description
 
-Key features
-• Four shapes: bauble, disc, hexagon and shield
-• Real-world sizing in mm, with material thickness and kerf
-• Course name, hole number, par and yardage engraved on each ornament
-• 2D, 3D and Export views
-• Open one ornament in Studio, or download the whole set sorted onto sheets by material
+Turn any golf course into a set of layered wooden ornaments, one per hole, with a box to keep them in. Search a real course or invent one.
 
-How to use it
+## Detailed description
+
+A keepsake for the golfer on your list: every hole of their course as a layered ornament, with the fairway, green, bunkers and water where they really are.
+
+**What it makes**
+
+- One ornament per hole: a back plate with trees engraved on it, a frame carrying the course name, par and yardage, the hole itself in bare wood, and a plaque with the hole's number across the front
+- Green, tee, bunkers and water scored onto the hole, ready to colour in
+- The whole course as a set: 9, 18 or however many holes it has, up to 36
+- A finger-jointed box sized to hold the set, with a map of the whole course engraved on its lid
+- Real courses: search by club name and load the layout from OpenStreetMap
+- Invented courses from a seed number, so each one is different and repeatable
+
+**Key features**
+
+- Five shapes: disc, bauble, hexagon, shield and arch
+- Real sizes in mm or inches, with material thickness and kerf
+- 2D, 3D and Export views that follow every change
+- Open one ornament in Studio, or download the whole set sorted onto sheets by material, with each sheet sized to your stock
+- Lettering is exported as outlines, so no font is needed
+- Available in 18 languages
+
+**How to use it**
+
 1. Search for a course, or keep the invented one
-2. Pick a hole and adjust the shape and size
-3. Check the 3D view, then export
-4. Cut the red lines, score the blue lines, engrave the blue-filled areas
-5. Glue the frame to the back plate, then the small pieces inside their scored outlines
+2. Pick a hole, then choose the shape and size
+3. Set the material thickness and your machine's kerf
+4. Check the 3D view, then export
+5. Cut the red lines, score the blue lines, engrave the blue-filled areas
+6. Dye or paint the back plate and the frame, and colour the scored areas of the hole with markers
+7. Glue the frame to the back plate, the hole inside its scored outline, and the plaque across the foot
 
-Materials
-3 mm plywood, basswood or MDF. Paint or stain the layers before gluing, or cut each from a different wood. Coloured acrylic works well for water.
+**Materials**
 
-Notes
-Real course layouts come from OpenStreetMap volunteers, so detail varies and some courses have no hole-by-hole layout yet. Map data © OpenStreetMap contributors (ODbL).
+3 mm plywood, basswood or MDF. The preview's "Dyed wood" colours show a red frame, green rough and bare wood for the fairway; three other palettes are included.
 
-**Licence:** the licence shown on the Atomm listing is still to be chosen. The source code is MIT (`LICENSE`); map data stays under ODbL.
+**Notes**
 
-## Media still to make
+Real course layouts come from OpenStreetMap volunteers, so detail varies and some courses have no hole-by-hole layout yet; the tool says so when that happens. Map data © OpenStreetMap contributors, available under the Open Database License. The credit is included in every export. Course names belong to their owners; this tool is not affiliated with or endorsed by any club.
 
-- Screenshots at 3200 × 2400: the 2D view, the 3D view, the Export view, a full set in the lead rail.
-- A cover that still reads at 272 × 204: one finished ornament, large.
-- A photograph of a cut and assembled ornament. Nothing has been cut yet.
+## Media
+
+In [media/](media/), captured on 2026-12-06 from the deployed site at 3200 × 2400 (4:3), English, the invented course "Pine Hollow" so that no real club's name appears.
+
+| File | Use | Shows |
+| --- | --- | --- |
+| `cover-4x3.png` | Card cover | Hole 1 in the 3D view, alone and centred, so the 1:1 crop Studio takes from the middle keeps all of it |
+| `screenshot-1-design.png` | Gallery | The studio in the 2D view, the full set of 18 in the lead rail |
+| `screenshot-2-3d-preview.png` | Gallery | The 3D view |
+| `screenshot-3-export.png` | Gallery | The Export view: one ornament's pieces in cut, score and engrave colours |
+| `screenshot-4-box-lid.png` | Gallery | The box's lid with the whole course on it |
+| `screenshot-5-box-3d.png` | Gallery | The box in 3D with the lid lifted |
+
+**Still missing, and required:** a photograph of a real ornament cut from an export. Atomm will not accept a submission without one, and it must be a different image from the cover. Nothing has been cut yet. A render must not stand in for it.
+
+Worth adding once something is cut: the photograph of a full set in its box as the second gallery image.
+
+## Before ticking the Commercial Authorization Statement
+
+It grants every user personal and commercial use of what the tool generates, and warrants that the tool's code, assets and data infringe nobody's rights. Two things to be comfortable with first:
+
+- Map data is ODbL. An ornament is a "produced work", which may be sold with the credit attached; the exports carry it. This is our reading, not legal advice.
+- Real course names are engraved on request. The listing copy and media use none.

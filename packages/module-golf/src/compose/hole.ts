@@ -25,7 +25,7 @@ const SMALLEST_FIT = 0.5;
 const moved = (fitted: FittedHole, dx: number): FittedHole => {
   const shift = (point: Point2D) => ({ x: point.x + dx, y: point.y });
   const all = (polygons: Polygon[]) => polygons.map((polygon) => ({ outer: polygon.outer.map(shift), holes: polygon.holes.map((ring) => ring.map(shift)) }));
-  return { centreline: fitted.centreline.map(shift), tees: all(fitted.tees), fairways: all(fitted.fairways), greens: all(fitted.greens), bunkers: all(fitted.bunkers), water: all(fitted.water), rough: all(fitted.rough) };
+  return { centreline: fitted.centreline.map(shift), tees: all(fitted.tees), fairways: all(fitted.fairways), greens: all(fitted.greens), bunkers: all(fitted.bunkers), water: all(fitted.water), rough: all(fitted.rough), paths: fitted.paths.map((path) => path.map(shift)), ...(fitted.woods ? { woods: all(fitted.woods) } : {}), trees: fitted.trees.map(shift) };
 };
 
 /**
@@ -229,11 +229,23 @@ function tree(centre: Point2D, radius: number, conifer: boolean, count: number, 
  * Trees scattered over the rough, clear of everything glued on top and of each other: a mix of
  * broadleaves and conifers, each a small closed outline to score.
  * With `inside`, a tree's centre must also lie in it: the part of a shaped plate far enough from its edge.
+ *
+ * With `mapped`, the trees are the course's own and none is invented: one stands at each place in
+ * `planted` that is free, and the rest are scattered only over `woods`. Open ground stays open.
  */
-export function trees(hole: HoleModel, occupied: Polygon[], area: { minX: number; maxX: number; minY: number; maxY: number }, inside?: Polygon[]): Point2D[][] {
+export function trees(hole: HoleModel, occupied: Polygon[], area: { minX: number; maxX: number; minY: number; maxY: number }, inside?: Polygon[], mapped?: { woods: Polygon[]; planted: Point2D[] }): Point2D[][] {
   // Seeded from the hole itself, so a hole's trees do not move when an unrelated setting changes.
   const rng = createRng(hole.number * 7919 + (hole.yards ?? 0));
   const placed: { centre: Point2D; radius: number; conifer: boolean; count: number; turn: number }[] = [];
+  const clear = (centre: Point2D, radius: number) => placed.every((other) => Math.hypot(other.centre.x - centre.x, other.centre.y - centre.y) >= other.radius + radius + 0.7);
+  for (const centre of mapped?.planted ?? []) {
+    const radius = rng.range(TREE_RADIUS_MM.min, TREE_RADIUS_MM.max);
+    const conifer = rng.range(0, 1) < CONIFER_SHARE;
+    const count = Math.floor(rng.range(0, 3));
+    const turn = rng.range(0, Math.PI * 2);
+    if (placed.length >= 44 || pointInPolygons(centre, occupied) || (inside && !pointInPolygons(centre, inside)) || !clear(centre, radius)) continue;
+    placed.push({ centre, radius, conifer, count: (conifer ? 7 : 5) + count, turn });
+  }
   for (let attempt = 0; attempt < 260 && placed.length < 44; attempt += 1) {
     const centre = { x: rng.range(area.minX, area.maxX), y: rng.range(area.minY, area.maxY) };
     const radius = rng.range(TREE_RADIUS_MM.min, TREE_RADIUS_MM.max);
@@ -243,7 +255,8 @@ export function trees(hole: HoleModel, occupied: Polygon[], area: { minX: number
     const turn = rng.range(0, Math.PI * 2);
     if (pointInPolygons(centre, occupied)) continue;
     if (inside && !pointInPolygons(centre, inside)) continue;
-    if (placed.some((other) => Math.hypot(other.centre.x - centre.x, other.centre.y - centre.y) < other.radius + radius + 0.7)) continue;
+    if (mapped && !pointInPolygons(centre, mapped.woods)) continue;
+    if (!clear(centre, radius)) continue;
     placed.push({ centre, radius, conifer, count: (conifer ? 7 : 5) + count, turn });
   }
   return placed.map((placing) => tree(placing.centre, placing.radius, placing.conifer, placing.count, placing.turn));

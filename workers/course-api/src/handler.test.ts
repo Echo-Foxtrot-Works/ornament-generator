@@ -210,7 +210,7 @@ describe("course", () => {
     // The golf test is in the query itself, so a non-course id costs the server a lookup, not an area search.
     expect(query).toContain("way(42)[leisure=golf_course]->.course;");
     // Full geometry, members included: "out tags geom" would drop every multipolygon's outline.
-    expect(query).toContain("nwr(area.a)[golf];out geom;");
+    expect(query).toContain("(nwr(area.a)[golf];way(area.a)[natural=wood];way(area.a)[landuse=forest];node(area.a)[natural=tree];);out geom;");
   });
 
   it("asks every Overpass server at once and takes the first that works", async () => {
@@ -414,7 +414,25 @@ describe("course", () => {
       expect(response.status).toBe(200);
       // First what stands for the course, then its holes, then what lies beside them. No pin: a point has no shape to read.
       expect(await ids(response)).toEqual(["holes/511", "way/511", "way/512", "way/520", "way/521", "relation/530"]);
-      expect(new URLSearchParams(String(calls[0]!.init?.body)).get("data")).toBe("[out:json][timeout:25];way(511)[golf=hole]->.hole;.hole out tags;nwr(around.hole:2500)[golf];out geom;");
+      expect(new URLSearchParams(String(calls[0]!.init?.body)).get("data")).toBe("[out:json][timeout:25];way(511)[golf=hole]->.hole;.hole out tags;nwr(around.hole:2500)[golf]->.golf;way.golf[golf=hole]->.holes;(.golf;way(around.holes:500)[natural=wood];way(around.holes:500)[landuse=forest];node(around.holes:150)[natural=tree];);out geom;");
+    });
+
+    it("hands on the woods and single trees beside the holes, and no others", async () => {
+      const scenery = [
+        // A tree by the first hole and one a kilometre off.
+        { type: "node", id: 700, tags: { natural: "tree" }, lat: 0.0005, lon: 0.0005 },
+        { type: "node", id: 701, tags: { natural: "tree" }, lat: 0.0005, lon: 0.01 },
+        // A wood along the hole, one far away, and a forest mapped as a relation, which is never taken.
+        { type: "way", id: 710, tags: { natural: "wood" }, geometry: [{ lat: 0, lon: 0.001 }, { lat: 0.002, lon: 0.001 }, { lat: 0.002, lon: 0.002 }, { lat: 0, lon: 0.001 }] },
+        { type: "way", id: 711, tags: { landuse: "forest" }, geometry: [{ lat: 0.05, lon: 0.05 }, { lat: 0.051, lon: 0.05 }, { lat: 0.051, lon: 0.051 }, { lat: 0.05, lon: 0.05 }] },
+        { type: "relation", id: 712, tags: { natural: "wood", type: "multipolygon" }, members: [{ type: "way", ref: 713, role: "outer", geometry: [{ lat: 0, lon: 0.001 }, { lat: 0.002, lon: 0.001 }] }] },
+      ];
+      const { deps } = world(() => Response.json({ elements: [{ type: "way", id: 511, tags: { golf: "hole", ref: "1" } }, ...nearby, ...scenery] }));
+      const response = await handle(get("/v1/courses/hole/511"), env, deps);
+      const elements = (await body(response)).elements as { type: string; id: number; lat?: number; lon?: number }[];
+      expect(elements.map((element) => `${element.type}/${element.id}`)).toEqual(["holes/511", "way/511", "way/512", "way/520", "way/521", "relation/530", "node/700", "way/710"]);
+      // A tree is a point, so it keeps its place; the pin, also a point, is still left out.
+      expect(elements.find((element) => element.id === 700)).toMatchObject({ lat: 0.0005, lon: 0.0005 });
     });
 
     it("gives the same course whichever of its holes is asked for", async () => {
@@ -467,7 +485,7 @@ describe("course", () => {
       const after = calls.length;
       expect((await handle(get("/v1/courses/way/42"), env, deps)).status).toBe(200);
       expect(calls).toHaveLength(after);
-      expect([...kept.keys()]).toEqual(["v5/course/way/42"]);
+      expect([...kept.keys()]).toEqual(["v6/course/way/42"]);
     });
 
     it("remembers that the services are down for a minute, at the edge only", async () => {

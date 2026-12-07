@@ -68,7 +68,7 @@ Conventions: nothing checks these, so you must.
 - Tests sit beside the code they cover.
 - The Cloudflare account id stays out of the repo: it lives in the untracked `workers/course-api/.env`.
 
-CI (`.github/workflows/ci.yml`) runs lint, typecheck, tests and both builds, but has never run: the repository has no remote.
+CI (`.github/workflows/ci.yml`) runs lint, typecheck, tests and both builds on every push.
 
 ## Verifying a change
 

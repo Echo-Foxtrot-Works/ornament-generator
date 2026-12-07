@@ -63,6 +63,18 @@
   }
   .artboard img { max-width: 100%; max-height: 100%; background: var(--color-bg-default); border-radius: var(--radius-small); box-shadow: var(--shadow-100); }
   .gen-canvas-stage > .gen-canvas-hint { max-width: 46ch; margin: 0; padding-inline: var(--space-300); }
+  /* The template centres the view tabs and pins Tips over the same row, so on a narrow canvas
+   * Tips covers the last tab. Three columns keep the tabs centred while there is room and let
+   * them slide towards the start when there is not. */
+  .gen-canvas-top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); column-gap: var(--space-100); row-gap: var(--space-100); }
+  .gen-canvas-top > .segmented { grid-column: 2; }
+  .gen-canvas-top .gen-tips { position: static; grid-column: 3; justify-self: end; }
+  /* Three regions side by side, and the canvas too narrow for both on one row: Tips goes under the tabs. */
+  @container (min-width: 960px) and (max-width: 1079px) {
+    .gen-canvas-top { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+    .gen-canvas-top > .segmented { grid-column: 1; }
+    .gen-canvas-top .gen-tips { grid-column: 1; grid-row: 2; }
+  }
   .zoom-value { min-width: 48px; }
   /* The first button sits against the canvas edge, where a centred tooltip would be cut off. */
   .zoom-cluster > button:first-child > .tooltip { inset-inline-start: 0; translate: none; }

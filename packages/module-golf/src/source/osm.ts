@@ -1,4 +1,4 @@
-import { circle, clipPolygons, formatMessage, pointInPolygons, polygonArea, ringCentroid, solid, strokeLines, type Point2D, type Polygon } from "@ornaments/core";
+import { circle, clipLines, clipPolygons, formatMessage, pointInPolygons, polygonArea, ringCentroid, solid, strokeLines, type Point2D, type Polygon } from "@ornaments/core";
 import type { CourseModel, HoleModel } from "../model.ts";
 
 export const OSM_ATTRIBUTION = "Course layout © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).";
@@ -42,6 +42,21 @@ const SHARED_FAIRWAY_HALF_WIDTH_M = 30;
  * all its rough as one area gives each hole the strip beside it, not the course.
  */
 const ROUGH_HALF_WIDTH_M = 60;
+/**
+ * A tee further up the hole than `REACH_M.tee`, a forward tee, still belongs
+ * to it when it stands this near the hole's line, in its first half: the next
+ * hole's tees stand beside the green, at the other end.
+ */
+const FORWARD_TEE_M = 25;
+const FORWARD_TEE_SHARE = 0.5;
+/** A hole is given the cart paths within this of its line, and the woods and single trees within this. */
+const PATH_REACH_M = 45;
+const WOODS_REACH_M = 300;
+/**
+ * A course counts as having its trees mapped when it has a wood, or this many
+ * single trees a hole. A handful of specimen trees says nothing about the rest.
+ */
+const TREES_A_HOLE = 5;
 /** A green drawn where OpenStreetMap has a hole but no green mapped. */
 const STAND_IN_GREEN_RADIUS_M = 10;
 /**
@@ -87,7 +102,7 @@ interface LatLon {
 interface OverpassElement {
   type?: string;
   tags?: Record<string, string>;
-  /** A node's position. */
+  /** A node's own position. */
   lat?: number;
   lon?: number;
   geometry?: LatLon[];
@@ -156,6 +171,24 @@ function distanceToSegment(point: Point2D, a: Point2D, b: Point2D): number {
 const distanceToLine = (point: Point2D, path: Point2D[]) => Math.min(...path.slice(1).map((to, index) => distanceToSegment(point, path[index]!, to)));
 const lineLength = (path: Point2D[]) => path.slice(1).reduce((sum, to, index) => sum + Math.hypot(to.x - path[index]!.x, to.y - path[index]!.y), 0);
 const between = (a: Point2D, b: Point2D) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/**
+ * How far a point stands from the first part of a line, the part up to `share`
+ * of its length: the distance to the nearest point of that part.
+ */
+function distanceToStart(point: Point2D, path: Point2D[], share: number): number {
+  let left = lineLength(path) * share;
+  let nearest = Infinity;
+  for (let index = 1; index < path.length && left > 0; index += 1) {
+    const from = path[index - 1]!;
+    const to = path[index]!;
+    const length = between(from, to);
+    const part = Math.min(1, length === 0 ? 1 : left / length);
+    nearest = Math.min(nearest, distanceToSegment(point, from, { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part }));
+    left -= length;
+  }
+  return nearest;
+}
 const closed = (outer: Point2D[]) => [...outer, outer[0]!];
 
 /** How far a point is from an area: nothing when it is inside. */
@@ -593,11 +626,47 @@ export function parseOsmCourse(raw: unknown, fallbackName: string): CourseModel 
     } else if (inferred?.teeOwners.has(area)) {
       // A hole built from its tees keeps all of them, the forward tee too, however far up the hole it stands.
       inferred.teeOwners.get(area)!.hole.tees.push(polygon(area));
+    } else if (area.kind === "tees") {
+      // The tees at the start of a hole's line are its own. One further up, a forward tee, goes to the hole
+      // whose line it stands on. In that order: the back tee of the hole next door may stand near this line too.
+      const back = measure(area, (draft) => between(area.centre, teeOf(draft))).nearest;
+      const forward = measure(area, (draft) => distanceToStart(area.centre, draft.hole.centreline, FORWARD_TEE_SHARE)).nearest;
+      if (back.distance <= REACH_M.tee) back.draft.hole.tees.push(polygon(area));
+      else if (forward.distance <= FORWARD_TEE_M) forward.draft.hole.tees.push(polygon(area));
     } else {
-      const { nearest } = measure(area, (draft) => (area.kind === "tees" ? between(area.centre, teeOf(draft)) : distanceToLine(area.centre, draft.hole.centreline)));
-      if (nearest.distance <= (area.kind === "tees" ? REACH_M.tee : REACH_M.other)) nearest.draft.hole[area.kind].push(polygon(area));
+      const { nearest } = measure(area, (draft) => distanceToLine(area.centre, draft.hole.centreline));
+      if (nearest.distance <= REACH_M.other) nearest.draft.hole[area.kind].push(polygon(area));
     }
   }
+  // Cart paths: each hole takes the stretch of every path that runs beside it.
+  const cartPaths = elements
+    .filter((element) => element.tags?.golf === "cartpath" || element.tags?.golf === "path")
+    .map((element) => line(element.geometry))
+    .filter((points) => points.length >= 2)
+    .sort(asMapped)
+    .map((points) => points.map(project));
+  // Woods and single trees are not golf features, and an older answer from the course API has none.
+  const wooded = (tags: Record<string, string> | undefined) => tags?.natural === "wood" || tags?.landuse === "forest";
+  const woods = elements
+    .filter((element) => wooded(element.tags))
+    .flatMap((element) => (element.type === "relation" ? joined((element.members ?? []).filter((member) => member.role !== "inner").map((member) => line(member.geometry).map(project))) : [line(element.geometry).map(project)]))
+    .flatMap((outline): Polygon[] => {
+      const outer = ring(outline);
+      return outer ? [{ outer, holes: [] }] : [];
+    });
+  const single = elements
+    .filter((element) => element.type === "node" && element.tags?.natural === "tree" && isLatLon(element))
+    .map((element) => project(element as LatLon))
+    .sort(byPosition);
+  const treesMapped = woods.length > 0 || single.length >= TREES_A_HOLE * drafts.length;
+  for (const draft of drafts) {
+    const beside = (reach: number) => strokeLines([draft.hole.centreline], reach);
+    draft.hole.paths = clipLines(cartPaths, beside(PATH_REACH_M));
+    if (!treesMapped) continue;
+    draft.hole.woods = clipPolygons(woods, beside(WOODS_REACH_M), "intersection");
+    draft.hole.trees = single.filter((tree) => distanceToLine(tree, draft.hole.centreline) <= WOODS_REACH_M);
+  }
+
   for (const draft of drafts) {
     const green = greenFor.get(draft);
     draft.hole.greens.push(green ? polygon(green.area) : { outer: circle(pinOf(draft), STAND_IN_GREEN_RADIUS_M, 32), holes: [] });

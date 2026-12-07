@@ -23,6 +23,16 @@ export interface HoleModel {
    * then drawn with rough all round it, as far as the ornament's rim.
    */
   rough?: Polygon[];
+  /** Cart paths beside the hole, where the source maps them: open lines. */
+  paths?: Point2D[][];
+  /**
+   * The woods round the hole, and trees mapped one by one. Set, even if empty,
+   * only when the source maps the course's trees: a hole on open ground then
+   * has none. Unset when the source says nothing about trees, and they may be
+   * invented.
+   */
+  woods?: Polygon[];
+  trees?: Point2D[];
 }
 
 export interface CourseModel {

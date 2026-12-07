@@ -351,4 +351,44 @@ describe("composeLayeredHole", () => {
     expect(joined.design.regions.some((region) => region.id === "carry")).toBe(false);
     expect(joined.plan.warnings).toEqual([]);
   });
+
+  it("stands the trees in the woods the map has, and leaves open ground open", () => {
+    const line = [{ x: 0, y: 0 }, { x: 0, y: 360 }];
+    const parts = { par: 4 as const, yards: 400, tees: [box(0, 0, 6)], fairways: [box(0, 190, 16, 120)], greens: [box(0, 360, 10)] };
+    const paths = (built: ReturnType<typeof build>) => built.design.engravings.find((engraving) => engraving.id === "trees")?.paths ?? [];
+
+    // Not mapped: invented, on both sides.
+    const invented = paths(build(hole(line, parts))).map((tree) => ringCentroid(tree.slice(0, -1)).x);
+    expect(invented.some((x) => x < 0) && invented.some((x) => x > 0)).toBe(true);
+    // A wood along the right of the hole only: every tree is on that side.
+    const wooded = paths(build(hole(line, { ...parts, woods: [box(150, 180, 100, 300)], trees: [] }))).map((tree) => ringCentroid(tree.slice(0, -1)).x);
+    expect(wooded.length).toBeGreaterThan(3);
+    expect(wooded.every((x) => x > 0)).toBe(true);
+    // Mapped, and none near: no trees, and no empty engraving.
+    const open = build(hole(line, { ...parts, woods: [], trees: [] }));
+    expect(open.design.engravings.some((engraving) => engraving.id === "trees")).toBe(false);
+    expect(open.plan.warnings).toEqual([]);
+    // A single mapped tree stands where it is mapped: left of the hole, level with its middle.
+    const [single] = paths(build(hole(line, { ...parts, woods: [], trees: [{ x: -120, y: 180 }] })));
+    const fairway = polygonBounds(build(hole(line, parts)).design.regions.find((region) => region.id === "hole")!.polygons);
+    const at = ringCentroid(single!.slice(0, -1));
+    expect(at.x).toBeLessThan(fairway.minX - 5);
+    expect(at.y).toBeGreaterThan(fairway.minY);
+    expect(at.y).toBeLessThan(fairway.maxY);
+  });
+
+  it("scores a cart path on the back plate in dashes, and keeps the trees off it", () => {
+    const line = [{ x: 0, y: 0 }, { x: 0, y: 360 }];
+    const parts = { par: 4 as const, yards: 400, tees: [box(0, 0, 6)], fairways: [box(0, 190, 16, 120)], greens: [box(0, 360, 10)] };
+    const built = build(hole(line, { ...parts, paths: [[{ x: 60, y: -20 }, { x: 60, y: 380 }]] }));
+    const drawn = built.design.engravings.find((engraving) => engraving.id === "paths")!;
+    expect(drawn).toMatchObject({ layer: "back", kind: "line" });
+    // Many short strokes in one straight line, none longer than a dash.
+    expect(drawn.paths.length).toBeGreaterThan(10);
+    const xs = drawn.paths.flat().map((point) => point.x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(0.01);
+    for (const dash of drawn.paths) expect(Math.hypot(dash.at(-1)!.x - dash[0]!.x, dash.at(-1)!.y - dash[0]!.y)).toBeLessThan(1.31);
+    for (const tree of built.design.engravings.find((engraving) => engraving.id === "trees")!.paths) expect(Math.abs(ringCentroid(tree.slice(0, -1)).x - xs[0]!)).toBeGreaterThan(1.3);
+    expect(build(hole(line, parts)).design.engravings.some((engraving) => engraving.id === "paths")).toBe(false);
+  });
 });
