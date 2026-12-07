@@ -4,7 +4,11 @@ Checked against the self-check in Atomm's [design.md](https://dev.atomm.com/desi
 
 ## Blocking
 
-Nothing known to break a stated rule. That is weaker than "ready": see "Not yet checked".
+**A photograph of a real cut ornament.** Atomm's publish form requires one ([docs/publish](https://dev.atomm.com/docs/publish)): a submission without it is refused, and it must be a different image from the cover. Nothing has been cut yet, so this also stands for the test cut the design has never had.
+
+Nothing else is known to break a stated rule. That is weaker than "ready": see "Not yet checked".
+
+A release check on 2026-12-06 ran lint, typecheck, every test, both builds and `npm run package:atomm` (35 files, 394 KB zipped against a 50 MB limit), all clean, and looked at the studio in a browser: the three views for an ornament and for the box, a real course loading through the local API, the pseudo-language, and German at 800 px wide with no sideways scroll. It found and corrected two things a reviewer would see: the page title was "Ornament Generator" in every language, though the listing is for golf alone, and two Tips slides still described the earlier design (inlaid bunkers and water, a glued green and tee). Both are now "Golf Course Ornaments" and the built-up design, in all 18 languages, machine-written like the rest.
 
 An audit against design.md on 2026-12-06 found eight rules the studio did not meet. All were then addressed, and each was exercised in a browser at 1360 x 820 unless noted:
 
@@ -40,16 +44,19 @@ An audit against design.md on 2026-12-06 found eight rules the studio did not me
 | Each part has one root-level `<g>` | One named group per piece; unit tests. |
 | Tips is a native dialog, one slide at a time | Seven slides whose pictures are the ornament, the cut file and the lid of the box on screen. The seventh was added with the box and has not been looked at in every language. |
 | Nothing animates on load or loops | The 3D view draws only when something changes; there is no render loop and no idle motion. |
-| All URLs relative; SDK script present exactly once | `npm run verify:atomm`. The CI workflow runs it too, but CI has never run: the repository has no remote yet. |
+| All URLs relative; SDK script present exactly once | `npm run verify:atomm`, locally and in CI on every push to `main`. |
+| The grouping spec ([svg-group-spec](https://dev.atomm.com/docs/export/svg-group-spec)) | Read in full on 2026-12-06 against a file taken from the deployed studio's Export view: four sibling groups under the root (`back`, `frame`, `hole`, `plaque`), each with `id` and `data-name`, none nested, no `<use>`, `<style>`, `<text>` or transform, size in mm with a matching viewBox, and only the three processing colours. The spec also asks that a part be moved and rotated in Studio after import; that has not been done. |
 
 ## Not yet checked
 
 - Below 960 px the regions stack with the canvas first and export pinned to the bottom, with no sideways scroll: looked at once at 800 px wide, in English. Not looked at on a phone, or in a long language.
 - Keyboard-only use end to end, and a screen reader.
 - The colour-contrast of the preview palettes (they are not interface colours, but the captions are drawn in them).
-- The platform's grouping spec in full ([svg-group-spec](https://dev.atomm.com/docs/export/svg-group-spec)): the one-group-per-part rule is met, the rest of the document has not been read against the output.
+- Course search ranks poorly for some names: "pebble" returns a road, "augusta national" returns other clubs first, and places that are not courses appear when they carry a course's holes. A reviewer who types a famous name may not find it.
+- With a real course loaded, the "Holes (invented course)" and "Seed (invented course)" controls stay on screen and do nothing.
+- The platform's automatic security review: its criteria are not published. The package calls one outside host, the course API.
 - A file opened in Atomm Studio or cut on a machine.
 
 ## Listing
 
-Draft copy is in [listing.md](listing.md). The media it needs (3200 × 2400 screenshots, a cover that reads at 272 × 204) has not been made.
+The name, both descriptions and the crafts are in [listing.md](listing.md); the cover and five screenshots (3200 × 2400, 4:3) are in [media/](media/). The photograph is the one piece missing.
