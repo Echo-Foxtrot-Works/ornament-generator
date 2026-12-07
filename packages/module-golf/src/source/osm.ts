@@ -17,8 +17,8 @@ const NINE = 9;
 /**
  * How far a feature may be from a hole and still belong to it, in metres. A
  * tee is measured from its centre to the start of the hole's line, a green
- * from its outline to the end, a fairway from its outline to the line, and a
- * hazard from its centre to the line.
+ * from its outline to the end, a fairway or a patch of rough from its outline
+ * to the line, and a hazard from its centre to the line.
  */
 const REACH_M = { green: 60, tee: 60, other: 80 };
 /**
@@ -30,6 +30,12 @@ const REACH_M = { green: 60, tee: 60, other: 80 };
 const SHARED_REACH_M = { green: 15, fairway: 10 };
 /** Half the width of the band a hole takes from a fairway it shares: a generous single fairway. */
 const SHARED_FAIRWAY_HALF_WIDTH_M = 30;
+/**
+ * Half the width of the band a hole takes from the rough mapped round it. A
+ * hole's own rough is narrower and comes through whole; a course that maps
+ * all its rough as one area gives each hole the strip beside it, not the course.
+ */
+const ROUGH_HALF_WIDTH_M = 60;
 /** A green drawn where OpenStreetMap has a hole but no green mapped. */
 const STAND_IN_GREEN_RADIUS_M = 10;
 
@@ -46,12 +52,13 @@ interface OverpassElement {
   members?: { role?: string; geometry?: LatLon[] }[];
 }
 
-type FeatureKind = "tees" | "fairways" | "greens" | "bunkers" | "water";
+type FeatureKind = "tees" | "fairways" | "greens" | "bunkers" | "water" | "rough";
 const FEATURE_KINDS: Record<string, FeatureKind> = {
   tee: "tees",
   fairway: "fairways",
   green: "greens",
   bunker: "bunkers",
+  rough: "rough",
   water_hazard: "water",
   lateral_water_hazard: "water",
 };
@@ -265,7 +272,7 @@ export function parseOsmCourse(raw: unknown, fallbackName: string): CourseModel 
     const ref = Number.parseInt(way.tags.ref ?? "", 10);
     return {
       ref: Number.isInteger(ref) && ref >= 1 && ref <= 99 ? ref : undefined,
-      hole: { number: 0, par: parFor(way.tags.par, lengthM), yards: Math.round(lengthM * YARDS_PER_METRE), centreline, tees: [], fairways: [], greens: [], bunkers: [], water: [] },
+      hole: { number: 0, par: parFor(way.tags.par, lengthM), yards: Math.round(lengthM * YARDS_PER_METRE), centreline, tees: [], fairways: [], greens: [], bunkers: [], water: [], rough: [] },
     };
   });
 
@@ -310,6 +317,12 @@ export function parseOsmCourse(raw: unknown, fallbackName: string): CourseModel 
         // of three. Each hole takes the band of it along its own line; the whole field would dwarf the hole.
         if (players.length > 1) draft.hole.fairways.push(...clipPolygons([polygon(area)], strokeLines([draft.hole.centreline], SHARED_FAIRWAY_HALF_WIDTH_M), "intersection"));
         else draft.hole.fairways.push(polygon(area));
+      }
+    } else if (area.kind === "rough") {
+      // Given like a fairway: to the nearest hole, and to any other that plays through it or along its edge.
+      const { distances, nearest } = measure(area, (draft) => areaToLine(area.outer, draft.hole.centreline));
+      for (const { draft, distance } of distances) {
+        if ((draft === nearest.draft && distance <= REACH_M.other) || distance <= SHARED_REACH_M.fairway) (draft.hole.rough ??= []).push(...clipPolygons([polygon(area)], strokeLines([draft.hole.centreline], ROUGH_HALF_WIDTH_M), "intersection"));
       }
     } else {
       const { nearest } = measure(area, (draft) => (area.kind === "tees" ? between(area.centre, teeOf(draft)) : distanceToLine(area.centre, draft.hole.centreline)));

@@ -25,7 +25,7 @@ const SMALLEST_FIT = 0.5;
 const moved = (fitted: FittedHole, dx: number): FittedHole => {
   const shift = (point: Point2D) => ({ x: point.x + dx, y: point.y });
   const all = (polygons: Polygon[]) => polygons.map((polygon) => ({ outer: polygon.outer.map(shift), holes: polygon.holes.map((ring) => ring.map(shift)) }));
-  return { centreline: fitted.centreline.map(shift), tees: all(fitted.tees), fairways: all(fitted.fairways), greens: all(fitted.greens), bunkers: all(fitted.bunkers), water: all(fitted.water) };
+  return { centreline: fitted.centreline.map(shift), tees: all(fitted.tees), fairways: all(fitted.fairways), greens: all(fitted.greens), bunkers: all(fitted.bunkers), water: all(fitted.water), rough: all(fitted.rough) };
 };
 
 /**

@@ -64,6 +64,7 @@ const mapHole = (hole: HoleModel, transform: Transform): HoleModel => ({
   greens: hole.greens.map((polygon) => mapPolygon(polygon, transform)),
   bunkers: hole.bunkers.map((polygon) => mapPolygon(polygon, transform)),
   water: hole.water.map((polygon) => mapPolygon(polygon, transform)),
+  ...(hole.rough ? { rough: hole.rough.map((polygon) => mapPolygon(polygon, transform)) } : {}),
 });
 const line = (points: Point2D[]): Polygon => ({ outer: points, holes: [] });
 /** Everything a hole is made of, hazards included: what it needs room for beside its neighbours. */

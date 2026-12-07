@@ -14,6 +14,15 @@ const PATH_HALF_MM = 2;
 const AREA_GAP_MM = 0.6;
 /** Fairway left showing around the green, the tee and each hazard, inside the opening. */
 const APRON_MM = 1.2;
+/** A patch of the join between tee and fairway smaller than this, in square millimetres, is left as fairway: too small to colour. */
+const CARRY_MIN_MM2 = 1.5;
+/** The mown rough's outline keeps this far inside the window's edge, and this far off whatever is glued on the back plate. */
+const MOWN_EDGE_MM = 1.2;
+const MOWN_CLEAR_MM = 0.6;
+/** Mown rough left showing round the hole even where the map draws its edge tight against the fairway. */
+const MOWN_MARGIN_MM = 1.5;
+/** Trees stand at least this far outside the mown rough. */
+const MOWN_TREES_MM = 1.6;
 /** The em of the panel's engraved lines, as a fraction of the window's height. */
 const LINE_SIZE = 0.05;
 /**
@@ -52,11 +61,16 @@ const SMALLEST_FIT = 0.5;
  * Three levels, each glued flat on the one below:
  *
  * - Back plate, the rough: the whole body, with trees engraved where it shows.
+ *   Where the map has the hole's mown rough, its edge is scored on this plate
+ *   and the trees stand outside it: the hole then has the outline it has on
+ *   the ground, not only its fairway's.
  * - On it, at one level: the frame plate, which is the ring and a panel across
  *   the foot, and inside the ring the hole itself, one piece of bare wood:
  *   tee, fairway and green joined along the line of play, with every hazard.
  *   The green, the tee, the bunkers and the water are not pieces. Each is an
- *   outline scored on that one, to be coloured in with a marker.
+ *   outline scored on that one, to be coloured in with a marker. So is the
+ *   strip that joins the tee to the fairway where the map has rough between
+ *   them: it is coloured as rough.
  * - On that: the plaque. The plaque is one
  *   piece of plain wood in the shape of the words "Hole 7", lying across the
  *   panel and out past the edge of the ornament. Its face is engraved all
@@ -158,8 +172,10 @@ export function composeLayeredHole(hole: HoleModel, options: ComposeOptions, fra
     // Tee, fairway and green, each with a little fairway round it, joined along the line of play where
     // the fairway does not join them, as on a par 3.
     const path: Point2D[][] = teeAt && greenAt ? [[teeAt, ...fitted.centreline, greenAt]] : [];
-    const played = unionPolygons(offsetPolygons(fitted.fairways, FAIRWAY_GROW * height), strokeLines(path, PATH_HALF_MM), offsetPolygons([...fitted.greens, ...fitted.tees], APRON_MM));
-    return { fitted, played, spilt: polygonArea(clipPolygons(played, field, "difference")) };
+    const mapped = unionPolygons(offsetPolygons(fitted.fairways, FAIRWAY_GROW * height), offsetPolygons([...fitted.greens, ...fitted.tees], APRON_MM));
+    const join = strokeLines(path, PATH_HALF_MM);
+    const played = unionPolygons(mapped, join);
+    return { fitted, played, mapped, join, spilt: polygonArea(clipPolygons(played, field, "difference")) };
   };
 
   // The window is round or pointed where the fitting box is square, and small things are drawn larger than
@@ -177,7 +193,7 @@ export function composeLayeredHole(hole: HoleModel, options: ComposeOptions, fra
   });
   let placed = place(boxAt(1));
   for (let scale = 0.95; placed.spilt > 0.05 && scale >= SMALLEST_FIT - 1e-9 && field.length; scale -= 0.05) placed = place(boxAt(scale));
-  const { fitted, played } = placed;
+  const { fitted, played, mapped, join } = placed;
 
   // Hazards may lie in the fairway or beside it, but their outlines keep off the green and the tee.
   const raised = offsetPolygons([...fitted.greens, ...fitted.tees], AREA_GAP_MM);
@@ -193,6 +209,11 @@ export function composeLayeredHole(hole: HoleModel, options: ComposeOptions, fra
   // all that is to be coloured lies on bare wood and none of it on the dyed rough. No holes in it.
   // Where a hazard goes under the plaque the piece goes with it, and the frame plate is cut back to let it.
   const ground = withinReach(cuttable(unionPolygons(within(played), offsetPolygons([...water, ...bunkers], APRON_MM))).map((polygon) => solid(polygon.outer)));
+  // The join is wood the map does not have: the ground a ball is carried over from the tee to where the
+  // fairway starts, which is rough. The piece needs it, to be one piece, so it is marked to be coloured as
+  // rough, and with the dyed back plate round it the fairway keeps the outline it has on the ground.
+  // It keeps as far off the tee, the green and each hazard as the fairway showing round them is wide.
+  const carry = cuttable(clipPolygons(clipPolygons(join, ground, "intersection"), unionPolygons(mapped, offsetPolygons([...water, ...bunkers], APRON_MM)), "difference")).filter((polygon) => polygonArea([polygon]) >= CARRY_MIN_MM2);
   // What the plaque lies on: the frame plate carried across the foot of the window, from halfway down the
   // letters. The planner trims it to the body.
   // Above that line it follows the plaque's own shape, drawn in a little so no red shows past it: the upper
@@ -205,6 +226,7 @@ export function composeLayeredHole(hole: HoleModel, options: ComposeOptions, fra
     { id: "hole", name: "Fairway", layer: "frame", attach: "glue", material: "frame", polygons: ground },
     // Not pieces: areas of that piece to colour by hand, each scored round so the ink stays in. Small glued
     // parts were hard to handle, and a marker is how these get their colour anyway.
+    { id: "carry", name: "Rough", layer: "frame", attach: "paint", material: "rough", polygons: carry },
     { id: "water", name: "Water", layer: "frame", attach: "paint", material: "water", polygons: water },
     { id: "bunker", name: "Bunker", layer: "frame", attach: "paint", material: "sand", polygons: bunkers },
     { id: "tee", name: "Tee", layer: "frame", attach: "paint", material: "tee", polygons: tees },
@@ -220,9 +242,21 @@ export function composeLayeredHole(hole: HoleModel, options: ComposeOptions, fra
   engravings.push({ id: "plaque-ground", layer: "accent", kind: "fill", paths: closed([...banner, ...letters]) });
   // And a scored line round each letter, which burns the ragged edge of the engraving clean.
   engravings.push({ id: "plaque-edge", layer: "accent", kind: "line", paths: closed(letters).map((ring) => [...ring, ring[0]!]) });
-  // Trees fill the rough the ring leaves round the hole: clear of everything glued on it and of the ring's edge.
+  // The mown rough, where the map has it: one outline round the hole, scored on the back plate. It always
+  // takes in the hole itself with a margin, since a map's rough may stop short of a tee or leave a green out.
+  // The line is drawn only where the back plate shows, and simply stops where the rough runs out of the window.
+  // The rough is widened by as much as the fairway is, so the band between their edges keeps its true width:
+  // at its own scale it would all but vanish under a fairway drawn larger than life.
+  const mown = fitted.rough.length && ground.length ? cuttable(unionPolygons(offsetPolygons(fitted.rough, FAIRWAY_GROW * height), offsetPolygons(ground, MOWN_MARGIN_MM))).map((polygon) => solid(polygon.outer)) : [];
+  if (mown.length) {
+    const shown = clipPolygons(offsetPolygons(view, -MOWN_EDGE_MM), unionPolygons(offsetPolygons(ground, MOWN_CLEAR_MM), offsetPolygons(banner, MOWN_CLEAR_MM)), "difference");
+    const edge = clipLines(mown.map((polygon) => [...polygon.outer, polygon.outer[0]!]), shown);
+    if (edge.length) engravings.push({ id: "rough", layer: "back", kind: "line", paths: edge });
+  }
+  // Trees fill the rough the ring leaves round the hole: clear of everything glued on it and of the ring's edge,
+  // and outside the mown rough, which is open ground.
   if (options.trees && ground.length) {
-    engravings.push({ id: "trees", layer: "back", kind: "line", paths: trees(hole, unionPolygons(offsetPolygons(ground, 2.4), offsetPolygons(banner, 2.4)), polygonBounds(view), offsetPolygons(view, -2.6)) });
+    engravings.push({ id: "trees", layer: "back", kind: "line", paths: trees(hole, unionPolygons(offsetPolygons(ground, 2.4), offsetPolygons(banner, 2.4), offsetPolygons(mown, MOWN_TREES_MM)), polygonBounds(view), offsetPolygons(view, -2.6)) });
   }
   // The line along the rim is artwork by the time it leaves here, letter by letter; the planner cannot set type on a curve.
   if (rimText.length) engravings.push({ id: "details", layer: "frame", kind: "fill", paths: rimText });
