@@ -47,5 +47,6 @@ export { planSheets, rectangleSheets, SheetNestError, type PlanSheetsOptions } f
 export { packRectangles, rectangleEngine } from "./export/sheet-nest/rectangles.ts";
 export { fitsSheet, verifySheets } from "./export/sheet-nest/verify.ts";
 export { BOX_ITEM, boxEntry, exportPackage, type PackageFile, type PackageOptions } from "./export/package.ts";
+export { assemblyGuide, type GuideColours, type GuideInput, type GuideKey, type GuideOptions } from "./export/guide.ts";
 export { missingCharacters, outlineText, textWidth } from "./text/outline.ts";
 export { formatMessage, PLATFORM_LOCALES, translateModule, type MessageValues, type PlatformLocale } from "./module/translate.ts";

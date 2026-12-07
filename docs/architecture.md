@@ -240,7 +240,9 @@ Clusters are packed by their bounding boxes at once, and by sparrow when the per
 
 A sheet can be had alone. In the Export view the Files card has a choice of what the canvas shows, the ornament or any sheet of the set, and that is the file Open in Studio sends and the studio's own second button saves: all the red of a set as one job on one stained board.
 
-`exportPackage` returns the files as text (README, attribution, project, a file per ornament, the sheets, and the box's own sheets under `box/`); the app zips them. Open in Studio, with the box on the canvas, sends the box as one file with its panels in rows as wide as the stock.
+`exportPackage` returns the files as text (README, the guide, attribution, project, a file per ornament, the sheets, and the box's own sheets under `box/`); the app zips them.
+
+`GUIDE.html` (`export/guide.ts`) is the set as a page to print: what to cut from which colour of material, what to colour by hand, one ornament going together a piece at a time, every ornament as it looks finished, and the box. It is drawn from the same plans as the cut files, each piece written once and placed with `<use>`, and is one file with no script, font or request. Core has none of its words: the caller passes `GuideOptions`, a function that says each sentence (`GuideKey`), the names of pieces and items, and the colours of the pictures. The studio's are in `lib/studio/guide.ts`: the messages under `guide.` in the language in use, the module's words through `tm()`, and the preview palette on screen. Without `guide` in the options the package has the README alone. Open in Studio, with the box on the canvas, sends the box as one file with its panels in rows as wide as the stock.
 
 The build writes `licenses.txt` beside the site (`scripts/write-third-party-licenses.mjs`): the licence text of every package bundled into the studio and of the Lora typeface. The studio links to it under the data credit.
 

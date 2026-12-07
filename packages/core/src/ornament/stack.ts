@@ -57,7 +57,7 @@ export interface PlanPiece {
    * Areas of this piece to colour by hand, each with the palette key of its
    * colour. Their outlines are among `scores`; nothing here is cut or engraved.
    */
-  paints: { id: string; material: string; polygons: Polygon[] }[];
+  paints: { id: string; material: string; polygons: Polygon[]; /** What the area is called, in English, where the module named it. */ name?: string }[];
 }
 
 export interface PlanWarning {
@@ -262,7 +262,7 @@ export function planOrnament(design: OrnamentDesign, config: FrameConfigV1): Orn
       const area = clipPolygons(drawn, piece.polygons, "intersection").filter((polygon) => polygonArea([polygon]) >= PAINT_MIN_MM2);
       if (!area.length) continue;
       landed = true;
-      piece.paints.push({ id: region.id, material: region.material, polygons: area });
+      piece.paints.push({ id: region.id, material: region.material, polygons: area, name: region.name });
       piece.scores.push(...outlines(area));
     }
     if (!landed) warnings.push({ code: "empty-region", regionId: region.id, message: `"${region.name}" is outside the ornament or too thin to cut, so it was left out.`, values: { name: region.name } });
