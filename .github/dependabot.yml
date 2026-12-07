@@ -5,6 +5,12 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # TypeScript 7 is outside the peer range of typescript-eslint (below 6.1 at 8.74), so it does not
+    # install: `npm ci` fails with ERESOLVE. Remove this when typescript-eslint, SvelteKit and
+    # svelte-check support it.
+    ignore:
+      - dependency-name: typescript
+        versions: [">=7.0.0 <8.0.0"]
     groups:
       npm-minor-and-patch:
         update-types:
