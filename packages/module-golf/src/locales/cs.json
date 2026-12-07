@@ -15,6 +15,7 @@
   "OpenStreetMap has no hole-by-hole layout for this course yet. Try another course, or use an invented one.": "OpenStreetMap zatím nemá pro toto hřiště rozvržení jednotlivých jamek. Zkuste jiné hřiště, nebo použijte vymyšlené.",
   "That is not a course this studio can load.": "Toto hřiště studio načíst neumí.",
   "This club has {count} holes mapped; the first {shown} are shown.": "Tento klub má v mapě {count} jamek; zobrazeno je prvních {shown}.",
+  "OpenStreetMap has no hole numbers for this course, so they were worked out from where its tees and greens lie. They may not match the scorecard.": "OpenStreetMap nemá pro toto hřiště čísla jamek, proto byla odvozena z polohy odpališť a grínů. Nemusí odpovídat skórkartě.",
   "Course layout © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).": "Rozvržení hřiště © přispěvatelé OpenStreetMap, dostupné pod licencí Open Database License (openstreetmap.org/copyright).",
   "Caption band": "Pás s popiskem",
   "Fairway": "Fairway",
