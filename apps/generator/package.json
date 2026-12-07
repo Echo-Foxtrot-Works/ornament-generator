@@ -17,6 +17,7 @@
   "dependencies": {
     "@ornaments/core": "*",
     "@ornaments/module-golf": "*",
+    "@ornaments/nest-wasm": "*",
     "fflate": "^0.8.3",
     "three": "^0.187.0"
   },

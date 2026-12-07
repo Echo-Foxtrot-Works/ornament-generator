@@ -32,11 +32,12 @@ test("lists exactly the hashes of the inline scripts", () => {
 
   const policy = contentSecurityPolicy(hashes);
   const scriptSrc = policy.split("; ").find((directive) => directive.startsWith("script-src "));
-  assert.equal(scriptSrc, `script-src 'self' ${sha(second)} ${sha(bootstrap)}`);
+  assert.equal(scriptSrc, `script-src 'self' 'wasm-unsafe-eval' ${sha(second)} ${sha(bootstrap)}`);
   // Hashes are the only way an inline script gets in, and they appear nowhere else.
   assert.equal(policy.match(/'sha256-/g).length, 2);
   assert.ok(!scriptSrc.includes("'unsafe-inline'"));
-  assert.ok(!scriptSrc.includes("'unsafe-eval'"));
+  // The nesting engine is WebAssembly: compiling it is allowed, JavaScript's eval is not.
+  assert.ok(!scriptSrc.split(" ").includes("'unsafe-eval'"));
 });
 
 test("hashes the text exactly as written", () => {
@@ -48,7 +49,7 @@ test("hashes the text exactly as written", () => {
 
 test("a page with no inline script allows none", () => {
   assert.deepEqual(inlineScriptHashes('<script src="a.js"></script><script src=b.js></script><script></script>'), []);
-  assert.ok(contentSecurityPolicy([]).includes("script-src 'self';"));
+  assert.ok(contentSecurityPolicy([]).includes("script-src 'self' 'wasm-unsafe-eval';"));
 });
 
 test("allows what the studio needs and nothing wider", () => {

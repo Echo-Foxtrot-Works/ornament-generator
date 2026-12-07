@@ -132,3 +132,23 @@ export function translatePolygons(polygons: readonly Polygon[], dx: number, dy: 
   const move = (ring: readonly Point2D[]) => ring.map((point) => ({ x: point.x + dx, y: point.y + dy }));
   return polygons.map((polygon) => ({ outer: move(polygon.outer), holes: polygon.holes.map(move) }));
 }
+
+/**
+ * The convex hull of a set of points, as an open ring (Andrew's monotone
+ * chain). Points on an edge of the hull are left out.
+ */
+export function convexHull(points: readonly Point2D[]): Point2D[] {
+  const sorted = [...points].sort((left, right) => left.x - right.x || left.y - right.y).filter((point, index, all) => index === 0 || point.x !== all[index - 1]!.x || point.y !== all[index - 1]!.y);
+  if (sorted.length < 3) return sorted;
+  const turn = (origin: Point2D, a: Point2D, b: Point2D) => (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
+  const half = (ordered: readonly Point2D[]) => {
+    const chain: Point2D[] = [];
+    for (const point of ordered) {
+      while (chain.length >= 2 && turn(chain.at(-2)!, chain.at(-1)!, point) <= 0) chain.pop();
+      chain.push(point);
+    }
+    chain.pop();
+    return chain;
+  };
+  return [...half(sorted), ...half([...sorted].reverse())];
+}

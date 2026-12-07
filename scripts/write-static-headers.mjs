@@ -54,8 +54,10 @@ export function foreignScripts(html) {
 export function contentSecurityPolicy(hashes) {
   return [
     "default-src 'self'",
-    // The studio's own files, including the chunks it imports as it goes, and the inline bootstrap by hash.
-    ["script-src 'self'", ...hashes].join(" "),
+    // The studio's own files, including the chunks it imports as it goes and the nesting worker, and the
+    // inline bootstrap by hash. 'wasm-unsafe-eval' lets the nesting engine's WebAssembly be compiled; it
+    // does not allow JavaScript's eval. Without it sheets are still packed, by bounding boxes.
+    ["script-src 'self' 'wasm-unsafe-eval'", ...hashes].join(" "),
     // Svelte sets style attributes at run time; there is no way to hash those.
     "style-src 'self' 'unsafe-inline'",
     // Cut sheets are shown as data:image/svg+xml; blob: is for images made in the page.

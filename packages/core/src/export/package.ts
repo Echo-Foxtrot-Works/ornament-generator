@@ -2,6 +2,7 @@ import type { BoxPlan } from "../box/box.ts";
 import type { ItemRef } from "../module/contract.ts";
 import type { ProjectConfigV1 } from "../project/config.ts";
 import { ornamentSvg } from "./ornament-svg.ts";
+import type { NestPlan } from "./sheet-nest/engine.ts";
 import { materialSheets, type SetEntry, type Sheet, type SheetEntry, type SheetOptions } from "./sheets.ts";
 import { safeName } from "./svg-primitives.ts";
 
@@ -19,6 +20,8 @@ export interface PackageOptions extends SheetOptions {
   project?: ProjectConfigV1;
   /** A box for the set. Its panels get files of their own, and join the set's sheets. */
   box?: BoxPlan;
+  /** What a nesting search found for the set's sheets (see `sheetJobs`). A plan that is not for these pieces is ignored. */
+  nestPlans?: readonly NestPlan[];
 }
 
 /** How the box is named among a set's ornaments: in file names and in the ids inside them. */
@@ -70,7 +73,13 @@ function readme(entries: readonly SetEntry[], sheets: readonly Sheet[], boxSheet
     "              ornament from a single material and colour it afterwards.",
     "  sheets/     The whole set sorted by material, one colour of stock per file.",
     `              Sized for ${options.sheetWidthMm} x ${options.sheetHeightMm} mm stock. A scored number beside a group of`,
-    "              small pieces is the number of the ornament they belong to.",
+    "              small pieces is the number of the ornament they belong to. An ornament's pieces",
+    "              are upright or turned half a turn, never a quarter, so the grain runs the same",
+    "              way on all of them. Stain or dye a sheet whole before cutting it.",
+    ...(sheets.some((sheet) => sheet.method === "sparrow") ? [
+      "              Nested with sparrow (MIT, (c) 2025 Jeroen Gardeyn, KU Leuven) and jagua-rs (MPL-2.0):",
+      "              https://github.com/JeroenGar/sparrow",
+    ] : []),
     "",
     "Sheets",
     ...sheets.map((sheet) => `  sheets/${sheet.fileName}  ${sheet.pieceCount} piece(s)${sheet.oversized ? "  LARGER THAN YOUR STOCK: a piece does not fit the sheet size given" : ""}`),
@@ -101,7 +110,8 @@ export function exportPackage(entries: readonly SetEntry[], options: PackageOpti
   // Every SVG carries the credit itself: files are passed on one at a time, without ATTRIBUTION.txt.
   const drawing = { ...options, credit: options.attribution };
   const box = options.box ? [boxEntry(options.box)] : [];
-  const sheets = materialSheets([...entries, ...box], drawing);
+  const sheets = materialSheets([...entries, ...box], drawing, options.nestPlans);
+  // The box alone is a job of its own, which no search was run on: its files are packed by bounding boxes.
   const boxSheets = materialSheets(box, drawing);
   const digits = String(entries.length).length;
   // The running number in front keeps an ornament's file name unique even when ids read alike once made safe.

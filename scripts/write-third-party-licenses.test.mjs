@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BUNDLED, licencesText, packageNotice } from "./write-third-party-licenses.mjs";
+import { BUNDLED, licencesText, nestEngineNotice, packageNotice } from "./write-third-party-licenses.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = (path) => JSON.parse(readFileSync(root + path, "utf8"));
@@ -27,6 +27,13 @@ test("each listed package yields a notice with a copyright line", () => {
 test("clipper-lib, which ships no licence file, carries the Boost licence it names", () => {
   assert.match(packageNotice("clipper-lib").text, /Angus Johnson/);
   assert.match(packageNotice("clipper-lib").text, /Boost Software License - Version 1\.0/);
+});
+
+test("the nesting engine, which is no npm package, brings the notices of what is compiled into it", () => {
+  const notice = nestEngineNotice();
+  assert.match(notice.text, /sparrow \(MIT, © 2025 Jeroen Gardeyn, KU Leuven\)/);
+  assert.match(notice.text, /Mozilla Public License/);
+  assert.match(notice.text, /https:\/\/github\.com\/JeroenGar\/sparrow/);
 });
 
 test("the file names each work above its licence", () => {

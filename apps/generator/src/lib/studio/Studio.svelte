@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { boxEntry, CUT, cutBounds, ENGRAVE_FILL, materialSheets, ornamentSvg, paramFields, SCORE, type ItemRef, type LookupField, type OrnamentPlan, type PlanPiece, type PlanWarning, type SetEntry } from "@ornaments/core";
+  import { boxEntry, CUT, ENGRAVE_FILL, exceedsSheet, materialSheets, ornamentSvg, paramFields, SCORE, sheetJobs, type ItemRef, type LookupField, type OrnamentPlan, type PlanWarning, type SetEntry } from "@ornaments/core";
   import { onMount, tick, untrack } from "svelte";
   import "#lib/atomm/atomm-design.css";
   import "#lib/studio/studio.css";
@@ -14,6 +14,7 @@
   import ParamCards from "#lib/studio/ParamCards.svelte";
   import Preview3D from "#lib/studio/Preview3D.svelte";
   import PropCard from "#lib/studio/PropCard.svelte";
+  import { SheetNesting } from "#lib/studio/sheet-nesting.svelte.ts";
   import { StudioState } from "#lib/studio/studio.svelte.ts";
   import Tips from "#lib/studio/Tips.svelte";
   import ZoomMenu from "#lib/studio/ZoomMenu.svelte";
@@ -30,7 +31,12 @@
     void studio.resolveInputs;
     untrack(() => studio.resolve());
   });
-  onMount(() => () => studio.dispose());
+  /** The nesting search for the set's sheets. What it finds is used for as long as the set and the stock stay as they were. */
+  const nesting = new SheetNesting();
+  onMount(() => () => {
+    studio.dispose();
+    nesting.dispose();
+  });
 
   // A load that takes long enough to notice shows its progress over the canvas.
   // There is no percentage to report, so the number is the time it has taken.
@@ -158,20 +164,31 @@
   const shownPieces = $derived(studio.boxShown ? (box?.pieces.length ?? 0) : (studio.current?.pieces.length ?? 0));
   const ornamentSheet = $derived(studio.current ? ornamentSvg(studio.current, { kerfMm: studio.frame.kerfMm, credit: studio.attribution }) : undefined);
   const dataUrl = (svg: string | undefined) => (svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : undefined);
-  const cutSheet = $derived(studio.boxShown ? (box ? boxSvg(studio, box) : undefined) : ornamentSheet);
-  const cutSheetUrl = $derived(dataUrl(cutSheet));
-  const sheets = $derived(entries ? materialSheets([...entries, ...(box ? [boxEntry(box)] : [])], { kerfMm: studio.frame.kerfMm, sheetWidthMm: studio.sheet.widthMm, sheetHeightMm: studio.sheet.heightMm }) : undefined);
-  /** Whether any of these pieces is larger than the stock, inside the border the sheets keep clear. */
-  const SHEET_MARGIN_MM = 3;
-  const tooLarge = (pieces: readonly PlanPiece[]) => pieces.some((piece) => {
-    if (!piece.polygons.length) return false;
-    const bounds = cutBounds(piece, studio.frame.kerfMm);
-    return bounds.maxX - bounds.minX > studio.sheet.widthMm - 2 * SHEET_MARGIN_MM || bounds.maxY - bounds.minY > studio.sheet.heightMm - 2 * SHEET_MARGIN_MM;
+  // ── The set on sheets: every piece of one material together, so a colour of stock is stained and cut once. ──
+  const sheetOptions = $derived({ kerfMm: studio.frame.kerfMm, sheetWidthMm: studio.sheet.widthMm, sheetHeightMm: studio.sheet.heightMm, credit: studio.attribution });
+  const sheetEntries = $derived(entries ? [...entries, ...(box ? [boxEntry(box)] : [])] : undefined);
+  const sheets = $derived(sheetEntries ? materialSheets(sheetEntries, sheetOptions, nesting.plans) : undefined);
+  /** Whether a piece is larger than the stock. The sheets themselves say so: they know which way a piece may be turned to fit. */
+  const oversized = $derived(entries ? exceedsSheet(entries, sheetOptions) : false);
+  const boxOversized = $derived(box ? exceedsSheet([boxEntry(box)], sheetOptions) : false);
+  /** Every sheet that could be searched is drawn from what the search found: nothing has changed since. */
+  const nested = $derived(nesting.status === "done" && !!sheets?.some((sheet) => sheet.searched) && sheets.every((sheet) => sheet.searched || sheet.oversized));
+  function nest() {
+    if (sheetEntries && studio.settled) nesting.start(sheetJobs(sheetEntries, sheetOptions));
+  }
+  /** The sheet picked in the Export view, by its file name. It is what the canvas shows, and what is sent, only in that view. */
+  let sheetFile = $state<string>();
+  const pickedSheet = $derived(view === "export" ? sheets?.find((sheet) => sheet.fileName === sheetFile) : undefined);
+  // Choosing an ornament, or the box, is choosing to see that.
+  $effect(() => {
+    void studio.selected?.id;
+    void studio.boxShown;
+    sheetFile = undefined;
   });
-  const oversized = $derived(entries ? tooLarge(entries.flatMap((entry) => entry.plan.pieces)) : false);
-  const boxOversized = $derived(box ? tooLarge(box.pieces) : false);
+  const cutSheet = $derived(pickedSheet ? pickedSheet.svg : studio.boxShown ? (box ? boxSvg(studio, box) : undefined) : ornamentSheet);
+  const cutSheetUrl = $derived(dataUrl(cutSheet));
   // Only the Export view lists the files, so only it pays for building them.
-  const files = $derived(view === "export" && entries ? downloadFiles(studio, entries) : undefined);
+  const files = $derived(view === "export" && entries ? downloadFiles(studio, entries, nesting.plans) : undefined);
 
   // ── Canvas zoom and pan (2D and Export), ported from the platform's template. The 3D view has its own camera. ──
   // Zoom is a free value: the wheel and a pinch scale continuously around the pointer,
@@ -289,8 +306,8 @@
     const slow = window.setTimeout(() => (platformSlow = true), 8_000);
     const disconnect = connectAtomm(
       (intent) => {
-        exportedItem = shownLabel;
-        return atommExport(studio, intent, box, (count) => (exportedFiles = count));
+        exportedItem = pickedSheet?.fileName ?? shownLabel;
+        return atommExport(studio, intent, { box, sheet: pickedSheet, nestPlans: nesting.plans, zipped: (count) => (exportedFiles = count) });
       },
       () => (platformReady = true),
       (update) => {
@@ -305,11 +322,11 @@
     };
   });
   function downloadOrnament() {
-    if (cutSheet && studio.settled) download(studioFilename(studio), svgBlob(cutSheet));
+    if (cutSheet && studio.settled) download(studioFilename(studio, pickedSheet), svgBlob(cutSheet));
   }
   function downloadSet() {
     if (!studio.settled) return;
-    download(setFilename(studio), zipBlob(studio.package(entries)));
+    download(setFilename(studio), zipBlob(studio.package(entries, nesting.plans)));
   }
 
   let tips: Tips;
@@ -389,7 +406,7 @@
           {#if shown && studio.selected}
             <div class="artboard" style:transform="translate({pan.x}px, {pan.y}px) scale({zoom})">
               {#if view === "export"}
-                <img src={cutSheetUrl} alt={studio.boxShown ? t("canvas.boxCut") : t("canvas.cutFile", { item: selectedLabel })} draggable="false" />
+                <img src={cutSheetUrl} alt={pickedSheet ? t("canvas.sheetCut", { file: pickedSheet.fileName }) : studio.boxShown ? t("canvas.boxCut") : t("canvas.cutFile", { item: selectedLabel })} draggable="false" />
               {:else}
                 <OrnamentPreview plan={shown} palette={studio.palette} label={studio.boxShown ? t("canvas.boxLid") : t("canvas.assembled", { item: selectedLabel })} />
               {/if}
@@ -459,7 +476,7 @@
       </div>
       <div class="gen-rail-scroll">
         <div class="gen-params-content">
-          <ParamCards {studio} {box} sheetCount={sheets?.length} {oversized} {boxOversized} />
+          <ParamCards {studio} {box} sheetCount={sheets?.length} {oversized} {boxOversized} {nesting} {nested} canNest={!!sheetEntries && studio.settled} onnest={nest} />
           <!-- What the settings come to: derived results sit in cards at the bottom of the stack, not on the canvas. -->
           {#if studio.selected && shown}
             <PropCard id="card-selected" title={t("card.selected")}>
@@ -474,7 +491,18 @@
           {/each}
           {#if view === "export" && studio.selected}
             <PropCard id="card-files" title={t("card.files")}>
-              <p class="card-note">{t("export.studioFile", { file: studioFilename(studio), item: shownLabel, count: shownPieces })}</p>
+              <!-- What the canvas shows, and what Open in Studio sends: this ornament, or one sheet of the set, every piece of one material. -->
+              <div class="field-row">
+                <label for="f-cut-file">{t("export.pick")}</label>
+                <span class="select-field">
+                  <select class="select" id="f-cut-file" value={pickedSheet?.fileName ?? ""} onchange={(event) => (sheetFile = event.currentTarget.value || undefined)}>
+                    <option value="">{shownLabel}</option>
+                    {#each sheets ?? [] as sheet (sheet.fileName)}<option value={sheet.fileName}>{sheet.fileName}</option>{/each}
+                  </select>
+                  <Icon name="chevron" />
+                </span>
+              </div>
+              <p class="card-note">{pickedSheet ? t("export.studioSheet", { file: studioFilename(studio, pickedSheet), count: pickedSheet.pieceCount }) : t("export.studioFile", { file: studioFilename(studio), item: shownLabel, count: shownPieces })}</p>
               <p class="card-note legend"><i class="line" style:color={CUT}></i>{t("export.legendCut")} <i class="line" style:color={SCORE}></i>{t("export.legendScore")} <i style:background={ENGRAVE_FILL}></i>{t("export.legendEngrave")}</p>
               {#if files}
                 <p class="card-note">{t("export.files", { files: files.length, count: studio.items.length })}</p>
@@ -493,7 +521,7 @@
         <div data-atomm-export-button>
           {#if !onPlatform}<button type="button" class="btn btn-primary btn-block" onclick={downloadSet} disabled={!studio.settled || !studio.items.length}>{t("export.set")}</button>{/if}
         </div>
-        {#if !onPlatform}<button type="button" class="btn btn-secondary btn-block" onclick={downloadOrnament} disabled={!studio.settled || !cutSheet}>{t(studio.boxShown ? "export.box" : "export.one")}</button>{/if}
+        {#if !onPlatform}<button type="button" class="btn btn-secondary btn-block" onclick={downloadOrnament} disabled={!studio.settled || !cutSheet}>{t(pickedSheet ? "export.sheet" : studio.boxShown ? "export.box" : "export.one")}</button>{/if}
         {#if exportNote}<p class="export-note" role="status" aria-live="polite">{exportNote}</p>{/if}
       </div>
     </aside>

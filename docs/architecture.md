@@ -165,11 +165,13 @@ The data arrives through the course API (`workers/course-api`, see its README): 
 | `packages/core/src/text/` | `outlineText` and `textWidth`: captions as letter outlines, from baked Lora glyph data (OFL; see `lora/README.md`) |
 | `packages/core/src/project/` | `ProjectConfigV1`: the versioned saved-project shape |
 | `packages/core/src/export/` | `ornamentSvg` (one ornament's pieces in a row), `materialSheets` (a set sorted onto stock by material), `exportPackage` (the files of a full-set download), SVG primitives, Atomm's processing colours |
+| `packages/core/src/export/sheet-nest/` | Sheet nesting: `planSheets` (fills sheets with a strip packer it is handed), the bounding-box packer, and `verifySheets` (see [nesting.md](nesting.md)) |
+| `packages/nest-wasm/` | The strip packer: sparrow and jagua-rs as WebAssembly, with a TypeScript wrapper. Only the studio's nest worker imports it |
 | `packages/module-golf/src/source/` | Where holes come from: `procedural.ts` draws a course from a seed, `osm.ts` reads a real one |
 | `packages/module-golf/src/compose/` | `fitHole`, `composeCutInHole` and the unused `composeHole` (see above); `composeCourseLid`, the course on the lid of the box |
 | `workers/course-api/` | Cloudflare Worker: course search and layout, cached |
 | `apps/generator/src/lib/modules.ts` | The registry of modules this build ships |
-| `apps/generator/src/lib/studio/` | The studio: `studio.svelte.ts` holds the state, `Studio.svelte` the layout, `ParamCards.svelte` the controls built from the module's schema, `OrnamentPreview.svelte` the assembled view |
+| `apps/generator/src/lib/studio/` | The studio: `studio.svelte.ts` holds the state, `Studio.svelte` the layout, `ParamCards.svelte` the controls built from the module's schema, `OrnamentPreview.svelte` the assembled view, `sheet-nesting.svelte.ts` and `nest.worker.ts` the nesting search |
 | `apps/generator/src/lib/atomm/` | Atomm platform adapter |
 
 Packages are source-only: their `exports` point at `src/index.ts`, relative imports carry the `.ts` extension, and nothing is built before the app bundles them.
@@ -188,8 +190,8 @@ The studio is Atomm's layout 3 everywhere, standalone included: one interface to
 | Region | Holds |
 | --- | --- |
 | Lead rail | How the set is chosen: the module's `lookup` parameters (course search), a tile for every ornament of the set, and after them one for the box |
-| Canvas | 2D design (the assembled ornament), 3D preview, Export (the file Open in Studio sends). View tabs top-centre, Tips top-end, zoom bottom-start, and nothing else. A loading course shows a progress block with Cancel here |
-| Parameters rail | Property cards: the frame, the module's other parameters built from its schema, the sheet size for a full set, the box (whether to cut one, and what it comes to), the selected ornament's facts, and in the Export view the files. A mm / inch toggle (display only) and Reset in the header; export pinned in the footer |
+| Canvas | 2D design (the assembled ornament), 3D preview, Export (the file Open in Studio sends: the ornament, the box, or a sheet of the set picked in the Files card). View tabs top-centre, Tips top-end, zoom bottom-start, and nothing else. A loading course shows a progress block with Cancel here |
+| Parameters rail | Property cards: the frame, the module's other parameters built from its schema, the sheet size for a full set with the button that nests its sheets, the box (whether to cut one, and what it comes to), the selected ornament's facts, and in the Export view the files, with a choice of which one the canvas shows. A mm / inch toggle (display only) and Reset in the header; export pinned in the footer |
 
 `apps/generator/src/lib/atomm/atomm-design.css` is the platform's stylesheet, scoped under `.atomm-workbench`. It is vendored: re-sync it from the template rather than editing it. The studio's own rules are in `lib/studio/studio.css` and use the platform's tokens.
 
@@ -217,7 +219,7 @@ The translations were written by a language model and have not been read by nati
 ## Atomm
 
 - `VITE_SITE_ENV=atomm` builds the package for the platform. Only that build loads the SDK script (`src/hooks.server.ts`) and leaves the export slot empty for the SDK's button; other builds put their own buttons there.
-- `lib/atomm/atomm-bridge.ts` registers the `export` hook, waiting for an SDK that loads late. `lib/atomm/export.ts` decides what each intent gets: **Open in Studio** receives the selected ornament as one SVG, because Studio is one job on one bed; **Download** receives the full set, with flat file names.
+- `lib/atomm/atomm-bridge.ts` registers the `export` hook, waiting for an SDK that loads late. `lib/atomm/export.ts` decides what each intent gets: **Open in Studio** receives what the canvas shows as one SVG, because Studio is one job on one bed: the selected ornament, the box, or the sheet picked in the Export view; **Download** receives the full set, with flat file names.
 - All URLs are relative (`paths.relative`): Atomm serves the package from a path it chooses.
 - The package must be built with `VITE_COURSE_API_URL` set to the deployed course API's HTTPS origin (`https://ornaments.echofoxtrot.works`), since it cannot call its own host.
 - The public build writes `dist/_headers` (`scripts/write-static-headers.mjs`): a Content-Security-Policy that lists the hash of the page's inline script, and the usual security headers. The Atomm build gets none, since Atomm serves it. The Worker refuses to deploy a `dist` without it.
@@ -232,7 +234,11 @@ In place: the workspace, the module contract and registry, project config, five 
 
 ### Exporting a set
 
-`materialSheets` sorts every piece of a set onto sheets of the given stock size, one material per sheet, so each colour is cut once. The pieces of one ornament that share a material stay together as a cluster; a cluster of loose pieces carries its ornament's number, scored in seven-segment digits, because bunkers from different holes look alike once cut. Packing is by rows, tallest first. A piece larger than the stock gets an enlarged sheet marked `oversized`, and the studio and the README say so.
+`materialSheets` sorts every piece of a set onto sheets of the given stock size, one material per sheet, so each colour is stained and cut once. The pieces of one ornament that share a material stay together as a cluster; a cluster of loose pieces carries its ornament's number, scored in seven-segment digits, because bunkers from different holes look alike once cut. A piece larger than the stock gets an enlarged sheet marked `oversized`, and the studio and the README say so.
+
+Clusters are packed by their bounding boxes at once, and by sparrow when the person asks for it (**Nest sheets**, in the Full set card): the search runs in a worker, and what it finds is used for the sheets on screen, in the download and for Open in Studio until the set or the stock changes. An ornament's pieces are placed upright or turned half a turn, so the grain runs one way on all of them; a box's panels may also be turned a quarter. [nesting.md](nesting.md) has the whole of it.
+
+A sheet can be had alone. In the Export view the Files card has a choice of what the canvas shows, the ornament or any sheet of the set, and that is the file Open in Studio sends and the studio's own second button saves: all the red of a set as one job on one stained board.
 
 `exportPackage` returns the files as text (README, attribution, project, a file per ornament, the sheets, and the box's own sheets under `box/`); the app zips them. Open in Studio, with the box on the canvas, sends the box as one file with its panels in rows as wide as the stock.
 
@@ -241,7 +247,7 @@ The build writes `licenses.txt` beside the site (`scripts/write-third-party-lice
 Known gaps in what is built:
 
 - The box has not been cut either. Whether 0.3 mm round the lid's lip is the right play, how the finger joints fit at the kerf given, and whether lines 0.9 mm apart on water read as ruling or burn into one patch, all need a test cut.
-- Stacks stand in one row, four at most, so a set of 36 or a thick sheet makes a box wider than most stock; the studio says when a panel does not fit. The sheets do not turn a panel to make it fit.
+- Stacks stand in one row, four at most, so a set of 36 or a thick sheet makes a box wider than most stock; the studio says when a panel does not fit. A panel that fits the stock only when turned a quarter is turned.
 - A hole's number on the lid goes behind its tee, or beside it when that spot is taken; on a tightly routed course two can still land close together or on another hole's fairway.
 - The box as one file (Open in Studio) is longer than a machine bed; the files under `box/` are the ones sized to the stock.
 - Nothing has been cut in this design yet. How the plaque's overhanging corners survive handling, how a large engraved ground looks on the chosen stock, whether marker ink stays inside a scored line, and how the dyes read, all need a test cut.
@@ -260,7 +266,8 @@ Known gaps in what is built:
 - The project is saved into the export package but cannot be loaded back yet.
 - The translations have not been reviewed by native speakers, and the README inside a download is English only.
 - Real holes were checked by building five real courses (Old Course, Pebble Beach, both Torrey Pines courses, Treasure Hills) at five sizes on four shapes, 1760 ornaments, with one frame plate and no warning in any. That is five courses, not a guarantee: the fixture-free test in `compose/hole.test.ts` covers the cases they exposed. A stranded speck of frame under 9 mm² is dropped by the planner without a warning.
-- Sheet packing is by rows. Round ornaments waste the corners; a nesting solver would fit more per sheet.
+- The nesting search is given each cluster's convex hull, so nothing is tucked into a hollow of another piece. A layout is not kept across a reload, and not saved with the project: it is searched again.
+- Whether Atomm's frame lets the nesting engine's WebAssembly be compiled has not been tried. Where it does not, the studio says so and the sheets stay packed by bounding boxes.
 - Bunkers and water still go to the single nearest hole by their centre; a long lake or a shared hazard has the weakness that greens and fairways no longer have.
 - At 90 mm about a third of mapped hazards are not cut (260 pieces from 409 mapped, across five real courses): too small at that scale, or under the green or the spine. Nothing tells the person which.
 
