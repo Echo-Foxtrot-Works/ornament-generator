@@ -1,0 +1,32 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { it } from "vitest";
+import { boxContents, boxLayout, buildFrame, DEFAULT_FRAME, defaultParams, frameContext, planBox, planOrnament, polygonBounds, type PlanPiece, type Point2D, type Polygon } from "@ornaments/core";
+import { golfModule, parseOsmCourse } from "./index.ts";
+const colours: Record<string, string> = { back: "#6b4a2e", frame: "#e6cfa3", rim: "#9e2a2b", rough: "#3f7a3c", water: "#3f7fc4", sand: "#e3b93f", green: "#4f9447", tee: "#9e2a2b", lettering: "#ecd9b4" };
+const dark = ["back", "rough", "rim"];
+const DEPTH: Record<string, number> = { back: 0, frame: 1, accent: 2, rim: 3, crown: 4 };
+const n = (value: number) => String(Math.round(value * 100) / 100 || 0);
+const ring = (points: readonly Point2D[], close: boolean) => `M${points.map((point) => `${n(point.x)} ${n(point.y)}`).join("L")}${close ? "Z" : ""}`;
+const area = (polygons: readonly Polygon[]) => polygons.flatMap((polygon) => [polygon.outer, ...polygon.holes]).map((points) => ring(points, true)).join("");
+function piece(p: PlanPiece): string {
+  const ink = dark.includes(p.material) ? "#1f140c" : "#4a2f1b";
+  const face = `<path d="${area(p.polygons)}" fill="${colours[p.material] ?? "#999"}" fill-rule="evenodd"/>`;
+  const paints = p.paints.map((paint) => `<path d="${area(paint.polygons)}" fill="${colours[paint.material] ?? "#999"}" fill-rule="evenodd"/>`).join("");
+  const fills = p.fills.length ? `<path d="${area(p.fills)}" fill="${ink}" fill-rule="evenodd" opacity="0.92"/>` : "";
+  const scores = p.scores.length ? `<path d="${p.scores.map((line) => ring(line, false)).join("")}" fill="none" stroke="${ink}" stroke-width="0.32" stroke-linejoin="round" opacity="0.85"/>` : "";
+  return `<g filter="url(#lift)"><path d="${area(p.polygons)}" fill="#2a1a11" fill-rule="evenodd" transform="translate(0.35 0.55)"/><g filter="url(#grain)">${face}${paints}</g>${fills}${scores}</g>`;
+}
+it("writes", () => {
+  const name = process.env.COURSE_NAME!;
+  const course = parseOsmCourse(JSON.parse(readFileSync(process.env.COURSE_FILE!, "utf8")), name);
+  const params = { ...defaultParams(golfModule.params), courseName: name };
+  const frame = { ...DEFAULT_FRAME };
+  const context = frameContext(buildFrame(frame));
+  const plans = golfModule.items(course).slice(0, 18).map((item) => planOrnament(golfModule.compose(course, item, params, context), frame));
+  const ornaments = plans.map((plan) => ({ svg: [...plan.pieces].sort((a, b) => (DEPTH[a.layer] ?? 0) - (DEPTH[b.layer] ?? 0)).map(piece).join(""), bounds: polygonBounds(plan.frame.silhouette) }));
+  const layout = boxLayout(boxContents(plans, frame.thicknessMm), frame.thicknessMm);
+  const box = planBox(layout, frame.thicknessMm, { title: name, artwork: golfModule.lid!(course, params, layout.art) });
+  const lid = [...box.lid].sort((a, b) => (DEPTH[a.layer] ?? 0) - (DEPTH[b.layer] ?? 0));
+  writeFileSync(`${process.env.OUT}/ornaments.json`, JSON.stringify({ ornaments, lid: { svg: lid.map(piece).join(""), bounds: polygonBounds(lid.flatMap((p) => p.polygons)) } }));
+  console.log("holes", course.holes.length, "notice", course.notice ?? "-");
+});
