@@ -360,9 +360,9 @@ describe("ornamentSvg", () => {
   });
 
   it("cuts an outline that lies inside another's hole before that hole", () => {
-    // A washer with a coin in its hole: the coin is on the offcut, so it goes first.
+    // A washer with a coin in its hole: the coin is on the offcut, so it goes first. Each circle is written as arcs of its radius.
     const nested = { ...plan.pieces[0]!, id: "nest", scores: [], fills: [], texts: [], polygons: [{ outer: circle({ x: 0, y: 0 }, 20), holes: [circle({ x: 0, y: 0 }, 10)] }, solid(circle({ x: 0, y: 0 }, 5))] };
-    const radii = [...pieceGroup(nested, 0, 0, 0).matchAll(/ d="([^"]+)"/g)].map((match) => Math.round(Math.max(...[...match[1]!.matchAll(/[ML](-?[\d.]+) /g)].map((point) => Number(point[1])))));
+    const radii = [...pieceGroup(nested, 0, 0, 0).matchAll(/ d="([^"]+)"/g)].map((match) => Math.round(Math.max(...[...match[1]!.matchAll(/A(-?[\d.]+) /g)].map((arc) => Number(arc[1])))));
     expect(radii).toEqual([5, 10, 20]);
   });
 

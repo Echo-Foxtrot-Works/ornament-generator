@@ -2,7 +2,7 @@ import { offsetPolygons } from "../geometry/clip.ts";
 import { polygonArea, polygonBounds, type Bounds } from "../geometry/shapes.ts";
 import type { OrnamentPlan, PlanPiece } from "../ornament/stack.ts";
 import type { Point2D } from "../types.ts";
-import { creditElement, CUT_LINE, ENGRAVE_FILL, ENGRAVE_LINE, escapeXml, formatNumber, pathData, safeName, uniqueNames } from "./svg-primitives.ts";
+import { creditElement, CUT_LINE, ENGRAVE_FILL, ENGRAVE_LINE, curvedPathData, escapeXml, formatNumber, pathData, safeName, uniqueNames } from "./svg-primitives.ts";
 
 export interface OrnamentSvgOptions {
   /** Width of the laser's cut. Outer edges move out by half of it and holes in, so pieces come out at size. */
@@ -42,11 +42,11 @@ export function cutBounds(piece: PlanPiece, kerfMm: number): Bounds {
 export function pieceGroup(piece: PlanPiece, kerfMm: number, dx: number, dy: number, idPrefix = "", names: (name: string) => string = uniqueNames()): string {
   const moved = (points: readonly Point2D[]) => points.map((point) => ({ x: point.x + dx, y: point.y + dy }));
   const id = names(safeName(`${idPrefix}${piece.id}`));
-  const cutPath = (ring: readonly Point2D[], polygon: number, number: number) => `<path id="${names(`${id}-cut-${polygon}-${number}`)}" d="${pathData(moved(ring), true)}" ${CUT_LINE} stroke-width="${STROKE_MM}"/>`;
+  const cutPath = (ring: readonly Point2D[], polygon: number, number: number) => `<path id="${names(`${id}-cut-${polygon}-${number}`)}" d="${curvedPathData(moved(ring), true)}" ${CUT_LINE} stroke-width="${STROKE_MM}"/>`;
 
   const engrave = [
     ...piece.fills.map((polygon, index) => `<path id="${names(`${id}-fill-${index + 1}`)}" d="${[polygon.outer, ...polygon.holes].map((ring) => pathData(moved(ring), true)).join(" ")}" fill="${ENGRAVE_FILL}" fill-rule="evenodd" stroke="none"/>`),
-    ...piece.scores.map((line, index) => `<path id="${names(`${id}-score-${index + 1}`)}" d="${pathData(moved(line))}" ${ENGRAVE_LINE} stroke-width="${STROKE_MM}"/>`),
+    ...piece.scores.map((line, index) => `<path id="${names(`${id}-score-${index + 1}`)}" d="${curvedPathData(moved(line))}" ${ENGRAVE_LINE} stroke-width="${STROKE_MM}"/>`),
   ];
   // Ids keep counting the outer ring as 1, so a path is named the same wherever it comes in the file.
   // Smallest outline first: one that lies in another's hole is on the offcut, and has to be cut before the offcut drops.
