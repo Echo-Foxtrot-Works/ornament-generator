@@ -126,7 +126,9 @@ p{margin:0 0 12px;max-width:70ch}
 table{border-collapse:collapse;width:100%;margin:0 0 12px}
 th,td{text-align:start;padding:6px 10px;border-bottom:1px solid #e3ddd0;vertical-align:middle}
 th{font-weight:600;color:#6b6156;font-size:13px}
+th:first-child,td:first-child{width:32%}
 td.count{font-variant-numeric:tabular-nums}
+.keep{break-inside:avoid}
 code{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap}
 td.files{line-height:1.9}
 td.files code{margin-inline-end:10px}
@@ -226,7 +228,7 @@ export function assemblyGuide(input: GuideInput, options: GuideOptions): string 
   const box = input.box;
   const lid = box ? stacked(box.lid) : [];
   const boxSection = box
-    ? `<h2>${say("boxHeading")}</h2><div class="box"><div><p>${say("boxFacts", { width: millimetres(box.layout.lid.widthMm), depth: millimetres(box.layout.lid.depthMm), height: millimetres(box.layout.heightMm), stacks: box.layout.stacks, count: box.layout.perStack })}</p><ol class="plain"><li>${say("boxWalls")}</li><li>${say("boxRim")}</li><li>${say("boxLid")}</li></ol></div>${lid.length ? `<svg class="pic" viewBox="${viewBox(lid)}" role="img" aria-label="${say("boxHeading")}">${lid.map((piece) => pieceMarkup(piece, colours)).join("")}</svg>` : ""}</div>`
+    ? `<div class="keep"><h2>${say("boxHeading")}</h2><div class="box"><div><p>${say("boxFacts", { width: millimetres(box.layout.lid.widthMm), depth: millimetres(box.layout.lid.depthMm), height: millimetres(box.layout.heightMm), stacks: box.layout.stacks, count: box.layout.perStack })}</p><ol class="plain"><li>${say("boxWalls")}</li><li>${say("boxRim")}</li><li>${say("boxLid")}</li></ol></div>${lid.length ? `<svg class="pic" viewBox="${viewBox(lid)}" role="img" aria-label="${say("boxHeading")}">${lid.map((piece) => pieceMarkup(piece, colours)).join("")}</svg>` : ""}</div></div>`
     : "";
 
   return [
@@ -234,7 +236,7 @@ export function assemblyGuide(input: GuideInput, options: GuideOptions): string 
     `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${defs.join("")}</defs></svg>`,
     `<div class="cover"><div><h1>${escapeXml(input.title)}</h1><p class="sub">${say("heading")}</p><dl class="facts">${facts.map(([term, value]) => `<dt>${term}</dt><dd>${escapeXml(value)}</dd>`).join("")}</dl><p class="noprint">${say("printHint")}</p></div>${first ? picture(0, options.itemLabel(first.entry.item), "pic hero") : ""}</div>`,
     `<h2>${say("cutHeading")}</h2><p>${say("cutIntro")}</p><table><thead><tr><th>${say("cutHolds")}</th><th>${say("cutFile")}</th><th>${say("cutPieces")}</th></tr></thead><tbody>${sheetRows.join("")}</tbody></table><p>${say("cutSingles")}</p>`,
-    `<h2>${say("colourHeading")}</h2><p>${say("colourSheets")}</p>${handKey ? `<p>${say("colourHand")}</p><ul class="key">${handKey}</ul>` : ""}`,
+    `<div class="keep"><h2>${say("colourHeading")}</h2><p>${say("colourSheets")}</p>${handKey ? `<p>${say("colourHand")}</p><ul class="key">${handKey}</ul>` : ""}</div>`,
     `<h2>${say("assembleHeading")}</h2><p>${say("assembleIntro")}</p><p>${say("stepSort")}</p><ol class="steps">${steps.join("")}${finished}</ol>`,
     `<h2>${say("setHeading")}</h2><p>${say("setIntro")}</p><ul class="set">${pictures.map((drawn, index) => `<li>${picture(index, options.itemLabel(drawn.entry.item))}${escapeXml(options.itemLabel(drawn.entry.item))}</li>`).join("")}</ul>`,
     boxSection,
