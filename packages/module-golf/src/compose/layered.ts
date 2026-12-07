@@ -55,6 +55,15 @@ const CAP = 0.7;
 const DESCENT = 0.25;
 /** The panel's line sits where the window is still this much of its full width: some way up a disc, at the foot of an arch. */
 const PANEL_FLOOR_WIDTH = 0.5;
+/**
+ * The hole's number, engraved small on the back plate and on the frame plate so the two can be matched
+ * when a set's pieces are sorted: its em at most, the least worth engraving, how far below the seam it
+ * starts (a hazard's piece may reach a millimetre past the seam), and how far it keeps inside the plaque's lower edge.
+ */
+const MARK_SIZE_MM = 5;
+const MARK_MIN_MM = 2;
+const MARK_BELOW_SEAM_MM = 1.2;
+const MARK_INSIDE_PLAQUE_MM = 0.8;
 /** The smallest the hole is drawn to bring it inside the rim, as a fraction of the room it is first given. */
 const SMALLEST_FIT = 0.5;
 
@@ -110,6 +119,12 @@ function dashed(path: Point2D[], dash: number, gap: number): Point2D[][] {
  * plate: round the top of the ring on a round ornament, on the panel under
  * the plaque on any other. Every hole of a set comes out the same shape and
  * hangs the same way; only the number and the hole differ.
+ *
+ * Which is why the back plate and the frame plate each carry the hole's
+ * number, engraved small where nothing shows it once the ornament is glued:
+ * on the back plate under the panel, and on the panel under the plaque. A
+ * set is cut by material, so eighteen backs and eighteen rings come off the
+ * machine in two piles, and without it nothing says which belong together.
  */
 export function composeLayeredHole(hole: HoleModel, options: ComposeOptions, frame: FrameContext): OrnamentDesign {
   const window = polygonBounds(frame.window);
@@ -177,6 +192,13 @@ export function composeLayeredHole(hole: HoleModel, options: ComposeOptions, fra
   const banner = offsetPolygons(offsetPolygons(unionPolygons(letters, bar), shadow + close), -close).map((polygon) => solid(polygon.outer));
   // The frame plate's panel starts halfway down the letters, behind the plaque, so rough runs right up to the plaque's top edge.
   const seam = heroBaselineY - (CAP * heroSize) / 2;
+  // The number that pairs the back plate with the frame plate: in the middle, between the seam and the plaque's
+  // lower edge, where the plaque is solid from side to side. There the frame plate covers the back plate, as panel
+  // or as ring, and the plaque covers the frame plate.
+  const markTop = seam + MARK_BELOW_SEAM_MM;
+  const markFoot = heroBaselineY + shadow - MARK_INSIDE_PLAQUE_MM;
+  const markSize = Math.min(MARK_SIZE_MM, (markFoot - markTop) / CAP);
+  const mark = markSize >= MARK_MIN_MM ? outlineText(String(hole.number), markSize, centreX, (markTop + markFoot) / 2 + (CAP * markSize) / 2) : [];
 
   // Where the rough shows: the window above the panel, its corners eased. All of the hole goes inside it,
   // with some rough to spare.
@@ -293,6 +315,10 @@ export function composeLayeredHole(hole: HoleModel, options: ComposeOptions, fra
     const occupied = unionPolygons(offsetPolygons(ground, 2.4), offsetPolygons(banner, 2.4), offsetPolygons(mown, MOWN_TREES_MM), strokeLines(cartPaths, PATH_TREES_MM));
     const drawn = trees(hole, occupied, polygonBounds(view), offsetPolygons(view, -2.6), fitted.woods ? { woods: fitted.woods, planted: fitted.trees } : undefined);
     if (drawn.length) engravings.push({ id: "trees", layer: "back", kind: "line", paths: drawn });
+  }
+  if (mark.length) {
+    engravings.push({ id: "mark-back", layer: "back", kind: "fill", paths: closed(mark) });
+    engravings.push({ id: "mark-frame", layer: "frame", kind: "fill", paths: closed(mark) });
   }
   // The line along the rim is artwork by the time it leaves here, letter by letter; the planner cannot set type on a curve.
   if (rimText.length) engravings.push({ id: "details", layer: "frame", kind: "fill", paths: rimText });

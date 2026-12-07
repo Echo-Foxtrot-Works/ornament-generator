@@ -1,4 +1,5 @@
 import type { Point2D } from "../types.ts";
+import { outlineSteps } from "./arcs.ts";
 
 // Atomm's processing colours (https://dev.atomm.com/docs/export/svg-color-spec).
 // The platform sorts shapes into processes by these exact values: a red stroke
@@ -21,6 +22,22 @@ export function formatNumber(value: number): string {
 
 export function pathData(points: readonly Point2D[], closePath = false): string {
   const commands = points.map((point, index) => `${index === 0 ? "M" : "L"}${formatNumber(point.x)} ${formatNumber(point.y)}`);
+  if (closePath) commands.push("Z");
+  return commands.join(" ");
+}
+
+/**
+ * A path the machine follows, a cut or a score, with its arcs written as arcs:
+ * a circle is then two sweeps, not 96 short lines the head stops at. What is
+ * not on a circle stays the lines it was.
+ */
+export function curvedPathData(points: readonly Point2D[], closePath = false): string {
+  const { start, steps } = outlineSteps(points, closePath);
+  const point = (value: Point2D) => `${formatNumber(value.x)} ${formatNumber(value.y)}`;
+  const commands = [`M${point(start)}`];
+  // A closed path's last line is the one "Z" draws.
+  const drawn = closePath && steps.at(-1)?.kind === "line" ? steps.slice(0, -1) : steps;
+  for (const step of drawn) commands.push(step.kind === "line" ? `L${point(step.to)}` : `A${formatNumber(step.radius)} ${formatNumber(step.radius)} 0 0 ${step.clockwise ? 1 : 0} ${point(step.to)}`);
   if (closePath) commands.push("Z");
   return commands.join(" ");
 }

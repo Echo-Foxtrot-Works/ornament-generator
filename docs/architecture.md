@@ -99,8 +99,8 @@ The whole box is plain wood, undyed: every piece wears `frame`, the stock the fa
 
 | Piece | Layer | Palette key | What it is |
 | --- | --- | --- | --- |
-| Back plate | back | `rough` | The whole body, dyed green, with trees engraved where it shows |
-| Frame plate | frame, joined | `rim` | The ring and a panel across the foot, dyed red. Under the plaque it follows the plaque's shape, so all of the plaque has something to lie on |
+| Back plate | back | `rough` | The whole body, dyed green, with trees engraved where it shows. Under the panel, where the frame plate covers it, the hole's number is engraved small (`mark-back`) |
+| Frame plate | frame, joined | `rim` | The ring and a panel across the foot, dyed red. Under the plaque it follows the plaque's shape, so all of the plaque has something to lie on. The hole's number is engraved on it under the plaque (`mark-frame`), in the same place as on the back plate: a set is cut by material, and the number is what says which ring belongs to which back |
 | Hole | frame, glued | `frame` | One piece of bare wood inside the ring: tee, fairway and green joined along the line of play, widened to take in every hazard |
 | Green, tee, bunkers, water, the join from tee to fairway | frame, `paint` | `green`, `tee`, `sand`, `water`, `rough` | Not pieces. Outlines scored on the hole piece, to be coloured in with alcohol markers; the scored line stops the ink running. Small glued parts were hard to handle |
 | Plaque | accent, `overhang` | `lettering` | One piece of bare wood in the shape of "Hole 7", lying across the panel and out past the edge. Its face is a `fill` engraving of everything but the letters, with a scored line round each letter to clean its edge. Nothing is cut out of it |
