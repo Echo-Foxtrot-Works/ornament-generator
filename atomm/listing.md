@@ -64,16 +64,24 @@ Real course layouts come from OpenStreetMap volunteers, so detail varies and som
 
 ## Media
 
-In [media/](media/), captured on 2026-12-06 from the deployed site at 3200 × 2400 (4:3), English, the invented course "Pine Hollow" so that no real club's name appears.
+In [media/](media/), all 3200 × 2400 (4:3), English, made on 2026-12-06 from a real course, Flying Horse North (Colorado), as the live studio draws it from OpenStreetMap. Hole 14 leads: it has water, bunkers, trees and a bend.
 
 | File | Use | Shows |
 | --- | --- | --- |
-| `cover-4x3.png` | Card cover | Hole 1 in the 3D view, alone and centred, so the 1:1 crop Studio takes from the middle keeps all of it |
-| `screenshot-1-design.png` | Gallery | The studio in the 2D view, the full set of 18 in the lead rail |
+| `cover-4x3.png` | Card cover | Five ornaments hanging by ribbon loops tied with bows, against a dark, warm background: hole 14 in front, 6 and 13 behind it, 3 and 15 at the edges. Hole 14 is whole inside the 1:1 crop Studio takes from the middle |
+| `gallery-1-set-and-box.png` | Gallery | Six ornaments and the box's lid lying on a table, all at one scale |
+| `screenshot-1-design.png` | Gallery | The studio in the 2D view, hole 14, the full set of 18 in the lead rail |
 | `screenshot-2-3d-preview.png` | Gallery | The 3D view |
-| `screenshot-3-export.png` | Gallery | The Export view: one ornament's pieces in cut, score and engrave colours |
-| `screenshot-4-box-lid.png` | Gallery | The box's lid with the whole course on it |
+| `screenshot-3-export.png` | Gallery | The Export view: every file as a tile, the set nested onto 13 sheets |
+| `screenshot-4-box-lid.png` | Gallery | The box's lid with the whole course and its scorecard on it |
 | `screenshot-5-box-3d.png` | Gallery | The box in 3D with the lid lifted |
+
+The cover and the table picture are staged drawings, not photographs and not screenshots: the ornaments are the plans the cut files are written from, in the "Dyed wood" preview colours, with a wood grain, a burnt edge and shadows added. [media/source/](media/source/) has what made them: a test file that writes the ornaments out (copy it into `packages/module-golf/src/` as a `.test.ts` to run it, with the course data fetched from the API) and `compose.py`, which lays them out; headless Chrome takes the picture. The screenshots are of the deployed site at 1600 × 1200, twice over.
+
+Two things to know before using them:
+
+- **They carry a real club's name.** "Flying Horse North" is engraved on every ornament and on the lid. The earlier pictures used an invented course so that none appeared; this was changed on purpose, on 2026-12-06. Use a course you have a connection to, or the club's leave. See the last section.
+- The studio's own notice shows in the screenshots: "This club has 19 holes mapped; the first 18 are shown." It is true of this course's map data.
 
 **Still missing, and required:** a photograph of a real ornament cut from an export. Atomm will not accept a submission without one, and it must be a different image from the cover. Nothing has been cut yet. A render must not stand in for it.
 
