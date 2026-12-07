@@ -185,8 +185,42 @@
     void studio.boxShown;
     sheetFile = undefined;
   });
-  const cutSheet = $derived(pickedSheet ? pickedSheet.svg : studio.boxShown ? (box ? boxSvg(studio, box) : undefined) : ornamentSheet);
-  const cutSheetUrl = $derived(dataUrl(cutSheet));
+  /** The file of what is selected alone: the ornament, or the box. */
+  const itemSheet = $derived(studio.boxShown ? (box ? boxSvg(studio, box) : undefined) : ornamentSheet);
+  const cutSheet = $derived(pickedSheet ? pickedSheet.svg : itemSheet);
+
+  // ── The Export view's canvas: every file that can be sent, side by side at one scale. The selected
+  // ornament or box comes first, then each sheet of the set, so what nesting did to them is there to see. ──
+  /** The size an export states for itself, in mm. */
+  function svgSize(svg: string): { widthMm: number; heightMm: number } {
+    const size = /width="([\d.]+)mm" height="([\d.]+)mm"/.exec(svg);
+    return { widthMm: Number(size?.[1]) || 1, heightMm: Number(size?.[2]) || 1 };
+  }
+  interface Tile { file: string; name: string; alt: string; url: string | undefined; widthMm: number; heightMm: number }
+  const tiles = $derived.by((): Tile[] => {
+    if (view !== "export" || !itemSheet) return [];
+    const item: Tile = { file: "", name: studioFilename(studio), alt: studio.boxShown ? t("canvas.boxCut") : t("canvas.cutFile", { item: selectedLabel }), url: dataUrl(itemSheet), ...svgSize(itemSheet) };
+    return [item, ...(sheets ?? []).map((sheet) => ({ file: sheet.fileName, name: sheet.fileName, alt: t("canvas.sheetCut", { file: sheet.fileName }), url: dataUrl(sheet.svg), widthMm: sheet.widthMm, heightMm: sheet.heightMm }))];
+  });
+  /** The room the artboard has, in CSS pixels, before any zoom. */
+  let boardWidth = $state(0);
+  let boardHeight = $state(0);
+  const TILE = { gapPx: 12, labelPx: 20 } as const;
+  /** The number of columns that draws the tiles largest with all of them in view, and the scale that gives, in pixels per mm. */
+  const tileLayout = $derived.by(() => {
+    let best = { columns: 1, scale: 0 };
+    if (!tiles.length || !boardWidth || !boardHeight) return best;
+    const widest = Math.max(...tiles.map((tile) => tile.widthMm));
+    const tallest = Math.max(...tiles.map((tile) => tile.heightMm));
+    for (let columns = 1; columns <= tiles.length; columns++) {
+      const rows = Math.ceil(tiles.length / columns);
+      const across = (boardWidth - TILE.gapPx * (columns - 1)) / columns / widest;
+      const down = (boardHeight - TILE.gapPx * (rows - 1) - TILE.labelPx * rows) / rows / tallest;
+      const scale = Math.min(across, down);
+      if (scale > best.scale) best = { columns, scale };
+    }
+    return best;
+  });
   // Only the Export view lists the files, so only it pays for building them.
   const files = $derived(view === "export" && entries ? downloadFiles(studio, entries, nesting.plans) : undefined);
 
@@ -197,7 +231,7 @@
   let zoom = $state(1);
   let pan = $state({ x: 0, y: 0 });
   let panning = $state(false);
-  let drag: { x: number; y: number; panX: number; panY: number } | undefined;
+  let drag: { x: number; y: number; panX: number; panY: number; tile: string | undefined } | undefined;
   let canvas = $state<HTMLElement>();
   let scene = $state<Preview3D>();
   let zoomTrigger = $state<HTMLButtonElement>();
@@ -228,14 +262,19 @@
   }
   function startPan(event: PointerEvent & { currentTarget: HTMLElement }) {
     if (view === "3d" || event.button) return;
-    drag = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y };
+    // The stage captures the pointer to pan, which takes the click from a tile under it: the tile is remembered here instead.
+    const tile = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-tile]")?.dataset.tile : undefined;
+    drag = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y, tile };
     event.currentTarget.setPointerCapture(event.pointerId);
     panning = true;
   }
   function movePan(event: PointerEvent) {
     if (drag) pan = { x: drag.panX + event.clientX - drag.x, y: drag.panY + event.clientY - drag.y };
   }
-  function endPan() {
+  /** A press on a tile that ends where it began picks that file; one that moved was a pan. */
+  const TAP_PX = 4;
+  function endPan(event?: PointerEvent) {
+    if (event?.type === "pointerup" && drag?.tile !== undefined && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= TAP_PX) sheetFile = drag.tile || undefined;
     drag = undefined;
     panning = false;
   }
@@ -402,11 +441,19 @@
       {:else}
         <!-- Panning is a pointer convenience; the zoom buttons do the same job from the keyboard. -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="gen-canvas-stage" data-panning={panning ? "" : undefined} use:gestures onpointerdown={startPan} onpointermove={movePan} onpointerup={endPan} onpointercancel={endPan}>
+        <div class="gen-canvas-stage" data-panning={panning ? "" : undefined} use:gestures onpointerdown={startPan} onpointermove={movePan} onpointerup={endPan} onpointercancel={() => endPan()}>
           {#if shown && studio.selected}
-            <div class="artboard" style:transform="translate({pan.x}px, {pan.y}px) scale({zoom})">
+            <div class="artboard" bind:clientWidth={boardWidth} bind:clientHeight={boardHeight} style:transform="translate({pan.x}px, {pan.y}px) scale({zoom})">
               {#if view === "export"}
-                <img src={cutSheetUrl} alt={pickedSheet ? t("canvas.sheetCut", { file: pickedSheet.fileName }) : studio.boxShown ? t("canvas.boxCut") : t("canvas.cutFile", { item: selectedLabel })} draggable="false" />
+                <!-- Every file that can be sent. The one picked is what Open in Studio sends; the card's select says the same. -->
+                <div class="sheet-grid" role="group" aria-label={t("export.pick")} style:--tile-width="{Math.max(...tiles.map((tile) => tile.widthMm), 0) * tileLayout.scale}px" style:grid-template-columns="repeat({tileLayout.columns}, max-content)">
+                  {#each tiles as tile (tile.file)}
+                    <button type="button" class="sheet-tile" title={tile.name} data-tile={tile.file} aria-pressed={(pickedSheet?.fileName ?? "") === tile.file} onclick={() => (sheetFile = tile.file || undefined)}>
+                      <img src={tile.url} alt={tile.alt} draggable="false" style:width="{tile.widthMm * tileLayout.scale}px" style:height="{tile.heightMm * tileLayout.scale}px" />
+                      <span>{tile.name}</span>
+                    </button>
+                  {/each}
+                </div>
               {:else}
                 <OrnamentPreview plan={shown} palette={studio.palette} label={studio.boxShown ? t("canvas.boxLid") : t("canvas.assembled", { item: selectedLabel })} />
               {/if}
