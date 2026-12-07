@@ -423,7 +423,9 @@ describe("parseOsmCourse on a course with no hole lines", () => {
     expect(routes(course, origin)).toEqual([[[0, 0], [0, 350]], [[150, 360], [300, 360]], [[60, 350], [60, 0]]]);
     expect(course.holes.map((hole) => [hole.number, hole.par, hole.centreline.length, hole.fairways.length])).toEqual([[1, 4, 3, 1], [2, 3, 2, 0], [3, 4, 3, 1]]);
     const [, middle] = course.holes[0]!.centreline;
-    expect([Math.round(middle!.x - origin.x), Math.round(middle!.y - origin.y)]).toEqual([0, 190]);
+    // Each on its own, to the nearest metre: rounded and compared as a pair, a middle a hair to the west is -0, which is not 0.
+    expect(middle!.x - origin.x).toBeCloseTo(0, 0);
+    expect(middle!.y - origin.y).toBeCloseTo(190, 0);
     expect(polygonArea(course.holes[0]!.fairways)).toBeCloseTo(30 * 220, -1);
     expect(course.holes.flatMap((hole) => hole.greens)).toHaveLength(3);
   });
