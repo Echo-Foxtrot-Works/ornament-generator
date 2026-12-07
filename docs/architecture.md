@@ -203,6 +203,7 @@ The translations were written by a language model and have not been read by nati
 - The public build writes `dist/_headers` (`scripts/write-static-headers.mjs`): a Content-Security-Policy that lists the hash of the page's inline script, and the usual security headers. The Atomm build gets none, since Atomm serves it. The Worker refuses to deploy a `dist` without it.
 - `npm run verify:atomm` checks a build (SDK script exactly once, no root-relative or local URLs, the export slot); `npm run package:atomm` builds, verifies with the API origin required, and zips.
 - Exported SVG follows the [colour spec](https://dev.atomm.com/docs/export/svg-color-spec): a red stroke `#FE0002` is a cut, a blue stroke `#2366FF` a score, a blue fill `#2366FF` an engraving. The colour is on every leaf shape because importers may flatten groups, and no other colour appears: the platform files anything else, black included, under "Other vector" with no process assigned.
+- A push to `main` deploys the site and the API through CI, then packages the Atomm build against the live API; `release-atomm.yml` publishes that zip as the GitHub release `atomm-v<version>`, once per version. The steps and the two secrets are in `workers/course-api/README.md`.
 - `atomm/review-readiness.md` lists what is met, what blocks submission and what has not been checked.
 
 ## Status

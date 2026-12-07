@@ -1,5 +1,6 @@
-// Zips the built Atomm package for upload: ornament-generator-atomm-v<version>.zip in the repo root.
-// Run through `npm run package:atomm`, which builds and verifies first.
+// Zips the built Atomm package for upload: ornament-generator-atomm-v<version>.zip in the repo root,
+// with its checksum beside it. Run through `npm run package:atomm`, which builds and verifies first.
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,4 +22,8 @@ const entries = Object.fromEntries(files(dist).sort().map((path) => [relative(di
 const archive = zipSync(entries, { level: 9 });
 const output = `ornament-generator-atomm-v${version}.zip`;
 writeFileSync(join(root, output), archive);
-console.log(`${output}: ${Object.keys(entries).length} files, ${(archive.length / 1024).toFixed(0)} KB.`);
+// Beside it, its checksum in the form `sha256sum --check` reads: the release workflow checks the zip it
+// downloads against this before publishing it.
+const digest = createHash("sha256").update(archive).digest("hex");
+writeFileSync(join(root, `${output}.sha256`), `${digest}  ${output}\n`);
+console.log(`${output}: ${Object.keys(entries).length} files, ${(archive.length / 1024).toFixed(0)} KB, sha256 ${digest}.`);

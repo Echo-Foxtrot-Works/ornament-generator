@@ -56,8 +56,23 @@ The tests pass in the network and the cache as arguments, so they run in plain N
 
 Live at **https://ornaments.echofoxtrot.works** since 2026-12-06: one Worker, `ornament-generator`, in the Cloudflare account that holds the `echofoxtrot.works` zone. The account id is not in `wrangler.jsonc`: wrangler reads `CLOUDFLARE_ACCOUNT_ID` from the environment or from an untracked `.env` here (copy `.env.example`). To send your own User-Agent to the map services while developing, copy `.dev.vars.example` to `.dev.vars`. It serves the studio as static files and this API on `/v1`, so the studio calls the API same-origin.
 
+A push to `main` deploys it. `.github/workflows/ci.yml` verifies the commit (lint, typecheck, tests, the public build, a dry run of the Worker, the Atomm build), then its `deploy` job builds the site, runs `wrangler deploy` with the wrangler the lockfile pins, and smoke-tests what is live with `scripts/verify-deployment.mjs`: the page answers, the API is routed to the Worker, and `/health` names the commit that was just deployed (CI passes it as the `DEPLOYMENT_COMMIT` variable; a new version takes a moment to reach every location, so the script waits for it). A pull request is verified and never deployed.
+
+The smoke test can only check what it can reach. Cloudflare's bot protection on this zone refuses GitHub's runners: every path answered 403 on the first deploy, while the same requests from a laptop answered 200. The script recognises that (Cloudflare's own marker on the answer, on every path) and reports it as a warning on the run, "Deployment not checked", instead of failing a deploy that worked and with it the Atomm package. To have the check really run from CI, let that caller through in the zone's security settings: turn off Bot Fight Mode, or add a WAF rule that skips it for the check's user agent, `ornament-generator-deploy-check`.
+
+The job runs in the GitHub environment `production`, which only `main` may use and which holds two secrets:
+
+| Secret | What it is |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | A Cloudflare API token that may edit Workers scripts, routes and KV in this account ("Edit Cloudflare Workers" template, limited to this account and the `echofoxtrot.works` zone) |
+| `CLOUDFLARE_ACCOUNT_ID` | The account id, the same value the local `.env` holds |
+
+After the deploy the `package-atomm` job builds the Atomm package against the live API and keeps the zip and its checksum as an artifact for 30 days. `.github/workflows/release-atomm.yml` then publishes that artifact as the GitHub release `atomm-v<version>`, where the version is the root `package.json`'s; if that release exists already it does nothing, so a package is published once per version bump. It can also be run by hand with a CI run's id.
+
+By hand, from the repo root, with the account id in `.env`:
+
 ```bash
-npm run deploy    # from the repo root: builds the public site, then `wrangler deploy`
+npm run deploy    # builds the public site, then `wrangler deploy`. /health then names no commit
 ```
 
 ### Security headers on the static files

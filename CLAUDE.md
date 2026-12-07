@@ -15,9 +15,11 @@ npm test             # unit tests for every package and the Worker, plus the scr
 npm run build        # the public site, into apps/generator/dist
 npm run build:atomm  # the Atomm package (loads the platform SDK)
 npm run verify:atomm # checks that build against the platform's packaging rules
-npm run package:atomm  # build, verify and zip for upload; needs VITE_COURSE_API_URL=https://ornaments.echofoxtrot.works
+npm run package:atomm  # build, verify and zip for upload, with a .sha256 beside it; needs VITE_COURSE_API_URL=https://ornaments.echofoxtrot.works
 npm run deploy       # build the public site and deploy it with the API to ornaments.echofoxtrot.works. Outward-facing: ask first
 ```
+
+A push to `main` deploys by itself: CI verifies, deploys to Cloudflare, smoke-tests the live site and packages the Atomm build (`.github/workflows/ci.yml`; see `workers/course-api/README.md`). So merging to `main` is outward-facing too. `npm run deploy` is for when CI cannot.
 
 ## Where a change goes
 
