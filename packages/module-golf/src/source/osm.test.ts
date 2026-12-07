@@ -309,4 +309,48 @@ describe("parseOsmCourse on awkward mapping", () => {
     expect(parseOsmCourse({ elements: holes }, "Fallback").holes.every((hole) => hole.rough!.length === 0)).toBe(true);
     expect(parseOsmCourse({ elements: [...holes, way({ golf: "rough" }, box(-400, 200, 20))] }, "Fallback").holes.every((hole) => hole.rough!.length === 0)).toBe(true);
   });
+
+  it("keeps the forward tees up a hole's line, and not the next hole's tee by its green", () => {
+    const first = way({ golf: "hole", ref: "1", par: "4" }, [at(0, 0), at(0, 360)]);
+    const second = way({ golf: "hole", ref: "2", par: "4" }, [at(40, 380), at(400, 380)]);
+    const course = parseOsmCourse({ elements: [first, second, way({ golf: "tee" }, box(0, -4, 5)), way({ golf: "tee" }, box(6, 90, 5)), way({ golf: "tee" }, box(-8, 150, 5)), way({ golf: "tee" }, box(40, 376, 5)), way({ golf: "tee" }, box(60, 120, 5)), way({ golf: "tee" }, box(10, 300, 5))] }, "Fallback");
+    const [one, two] = course.holes;
+    // The back tee, and the two up the line at 90 m and 150 m. Not the one 60 m to the side, nor the one near its own green.
+    const up = one!.tees.map((tee) => polygonBounds([tee]).minY + 5).sort((a, b) => a - b);
+    expect(up.map((y) => Math.round(y - up[0]!))).toEqual([0, 94, 154]);
+    expect(one!.tees).toHaveLength(3);
+    // The tee beside the first green is the second hole's own.
+    expect(two!.tees).toHaveLength(1);
+  });
+
+  it("gives a hole the cart paths beside it, cut to its own stretch", () => {
+    const first = way({ golf: "hole", ref: "1", par: "4" }, [at(0, 0), at(0, 360)]);
+    const path = way({ golf: "cartpath" }, [at(20, -500), at(20, 900)]);
+    const far = way({ golf: "cartpath" }, [at(300, 0), at(300, 360)]);
+    const [hole] = parseOsmCourse({ elements: [first, path, far] }, "Fallback").holes;
+    expect(hole!.paths).toHaveLength(1);
+    const ys = hole!.paths![0]!.map((point) => point.y);
+    // 45 m past each end of a 360 m line, not all 1400 m of the path.
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(400);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(450);
+  });
+
+  it("says where the trees are only when the map does", () => {
+    const first = way({ golf: "hole", ref: "1", par: "4" }, [at(0, 0), at(0, 360)]);
+    const second = way({ golf: "hole", ref: "2", par: "4" }, [at(2000, 0), at(2000, 360)]);
+    const wood = way({ natural: "wood" }, [at(50, 0), at(250, 0), at(250, 360), at(50, 360), at(50, 0)]);
+    const tree = { type: "node", id: 5, tags: { natural: "tree" }, ...at(-30, 100) };
+    // Nothing mapped: nothing is said, and the trees may be invented.
+    const bare = parseOsmCourse({ elements: [first, second] }, "Fallback").holes;
+    expect(bare.map((hole) => [hole.woods, hole.trees])).toEqual([[undefined, undefined], [undefined, undefined]]);
+    // One lone tree is a specimen, not a survey.
+    expect(parseOsmCourse({ elements: [first, second, tree] }, "Fallback").holes[0]!.woods).toBeUndefined();
+
+    const [wooded, open] = parseOsmCourse({ elements: [first, second, wood, tree] }, "Fallback").holes;
+    expect(polygonArea(wooded!.woods!)).toBeCloseTo(200 * 360, -3);
+    expect(wooded!.trees).toHaveLength(1);
+    // The hole two kilometres off is on open ground, and the map says so.
+    expect(open!.woods).toEqual([]);
+    expect(open!.trees).toEqual([]);
+  });
 });

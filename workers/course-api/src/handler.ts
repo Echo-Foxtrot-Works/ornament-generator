@@ -100,7 +100,7 @@ const LINK_M = 300;
 const FEATURE_M = 150;
 const AROUND_M = 2_500;
 // Bump when the shape of a cached body changes.
-const CACHE_VERSION = "v5";
+const CACHE_VERSION = "v6";
 
 class HttpError extends Error {
   /**
@@ -395,10 +395,23 @@ async function search(deps: Deps, env: Env, query: string): Promise<{ results: C
 interface OverpassElement {
   type?: unknown;
   id?: unknown;
+  lat?: unknown;
+  lon?: unknown;
   tags?: Record<string, unknown>;
   geometry?: unknown;
   members?: unknown;
 }
+
+/**
+ * What stands round a course and is no golf feature: woods and single trees.
+ * The golf module draws its trees where these are. Woods are taken only as
+ * ways: a forest mapped as a relation may be a national park, megabytes of it.
+ */
+const isWood = (element: { type?: unknown; tags?: Record<string, unknown> | undefined }) => element.type === "way" && (element.tags?.natural === "wood" || element.tags?.landuse === "forest");
+const isTree = (element: { type?: unknown; tags?: Record<string, unknown> | undefined }) => element.type === "node" && element.tags?.natural === "tree";
+/** How far from a hole's line a wood or a single tree is still fetched, in metres, where a course has no outline to fetch inside. */
+const WOODS_M = 500;
+const TREES_M = 150;
 
 const NOT_A_COURSE = "No golf course with that id was found.";
 const TOO_LARGE = "That course's map data is too large to load.";
@@ -411,7 +424,8 @@ async function fromOverpass(deps: Deps, env: Env, endpoint: string, type: "way" 
   // The tag test is in the query, so an id that is a country or a forest costs the server a lookup, not a search of its area.
   // `out geom`, not `out tags geom`: the shorter form leaves a relation's members out, and with them the
   // outline of every fairway, green or bunker mapped as a multipolygon. Links courses map most fairways that way.
-  const query = `[out:json][timeout:25];${type}(${id})[leisure=golf_course]->.course;.course out tags center;.course map_to_area->.a;nwr(area.a)[golf];out geom;`;
+  // With them the woods and single trees inside it, which are small beside the golf features.
+  const query = `[out:json][timeout:25];${type}(${id})[leisure=golf_course]->.course;.course out tags center;.course map_to_area->.a;(nwr(area.a)[golf];way(area.a)[natural=wood];way(area.a)[landuse=forest];node(area.a)[natural=tree];);out geom;`;
   const response = await upstream(deps, env, endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `data=${encodeURIComponent(query)}` }, OVERPASS_TIMEOUT_MS, cancel);
   // Overpass reports overload or a broken database as an HTML or XML page, sometimes with a 200 status.
   const parsed = parseJson(await readCapped(response, MAX_COURSE_BYTES, new HttpError(502, TOO_LARGE, undefined, true))) as { elements?: unknown; remark?: unknown };
@@ -426,6 +440,7 @@ async function fromOverpass(deps: Deps, env: Env, endpoint: string, type: "way" 
       type: element.type,
       id: element.id,
       tags: element.tags,
+      ...(isTree(element) ? { lat: element.lat, lon: element.lon } : {}),
       ...(element.geometry ? { geometry: element.geometry } : {}),
       ...(Array.isArray(element.members) ? { members: (element.members as { role?: unknown; geometry?: unknown }[]).map((member) => ({ role: member.role, geometry: member.geometry })) } : {}),
     })),
@@ -507,6 +522,15 @@ async function fromOsmApi(deps: Deps, env: Env, type: "way" | "relation", id: st
   const area = await osmJson(deps, env, `${env.OSM_API_ORIGIN}/api/0.6/map.json?bbox=${[box.west, box.south, box.east, box.north].map((degrees) => degrees.toFixed(7)).join(",")}`);
   const around = geometryReader(area);
   const features = area.flatMap((element): unknown[] => {
+    if (isTree(element)) {
+      const at = { lat: element.lat, lon: element.lon };
+      return isLatLon(at) && inside(at) ? [{ type: "node", id: element.id, tags: element.tags, ...at }] : [];
+    }
+    if (isWood(element)) {
+      // A wood counts when any of it is inside: the trees along a boundary are mapped as one wood with those beyond it.
+      const geometry = around.ofWay(element);
+      return geometry.some(inside) ? [{ type: "way", id: element.id, tags: element.tags, geometry }] : [];
+    }
     if (!element.tags?.golf) return [];
     if (element.type === "way") {
       const geometry = around.ofWay(element);
@@ -525,6 +549,9 @@ async function fromOsmApi(deps: Deps, env: Env, type: "way" | "relation", id: st
 interface Feature {
   type: unknown;
   id: unknown;
+  /** A single tree's place. Other points, a pin for one, have no shape to read and are left out. */
+  lat?: number;
+  lon?: number;
   tags?: Record<string, unknown>;
   geometry?: LatLon[];
   members?: { role?: unknown; geometry?: LatLon[] }[];
@@ -571,9 +598,11 @@ function courseAround(seed: number, features: Feature[]): CourseData {
     }
   }
   const beside = features.filter((feature) => {
-    if (holes.includes(feature) || typeof feature.tags?.golf !== "string") return false;
+    if (holes.includes(feature)) return false;
+    if (isTree(feature)) return isLatLon(feature) && chain.some((hole) => reach([feature], hole.geometry!) <= TREES_M);
     const shape = points(feature);
-    return shape.length >= 2 && chain.some((hole) => reach(shape, hole.geometry!) <= FEATURE_M);
+    if (isWood(feature)) return shape.length >= 2 && chain.some((hole) => Math.min(reach(shape, hole.geometry!), reach(hole.geometry!, shape)) <= WOODS_M);
+    return typeof feature.tags?.golf === "string" && shape.length >= 2 && chain.some((hole) => reach(shape, hole.geometry!) <= FEATURE_M);
   });
   return { elements: [{ type: "holes", id: seed, tags: {} }, ...chain, ...beside] };
 }
@@ -582,13 +611,20 @@ function courseAround(seed: number, features: Feature[]): CourseData {
 async function holeFromOverpass(deps: Deps, env: Env, id: string): Promise<CourseData> {
   // The way only if it is a hole, then everything tagged golf=* near it. The tag test is in the query, so
   // an id that is a motorway costs the server a lookup and nothing more.
-  const elements = await overpass(deps, env, `[out:json][timeout:25];way(${id})[golf=hole]->.hole;.hole out tags;nwr(around.hole:${AROUND_M})[golf];out geom;`, MAX_COURSE_BYTES);
+  // Then the woods and single trees beside the holes found: not all within `AROUND_M`, which in a town is every street tree.
+  const elements = await overpass(
+    deps,
+    env,
+    `[out:json][timeout:25];way(${id})[golf=hole]->.hole;.hole out tags;nwr(around.hole:${AROUND_M})[golf]->.golf;way.golf[golf=hole]->.holes;(.golf;way(around.holes:${WOODS_M})[natural=wood];way(around.holes:${WOODS_M})[landuse=forest];node(around.holes:${TREES_M})[natural=tree];);out geom;`,
+    MAX_COURSE_BYTES,
+  );
   // Nothing back means "no hole with that id here", which a lagging mirror also says. OpenStreetMap's own API is the one that knows.
   if (elements[0]?.tags?.golf !== "hole") throw new HttpError(503, BUSY);
   return courseAround(Number(id), elements.slice(1).map((element) => ({
     type: element.type,
     id: element.id,
     tags: element.tags,
+    ...(isTree(element) && isLatLon(element) ? { lat: element.lat, lon: element.lon } : {}),
     ...(Array.isArray(element.geometry) ? { geometry: (element.geometry as unknown[]).filter(isLatLon) } : {}),
     ...(Array.isArray(element.members) ? { members: (element.members as { role?: unknown; geometry?: unknown }[]).map((member) => ({ role: member.role, geometry: Array.isArray(member.geometry) ? (member.geometry as unknown[]).filter(isLatLon) : [] })) } : {}),
   })));
@@ -614,6 +650,11 @@ async function holeFromOsmApi(deps: Deps, env: Env, id: string): Promise<CourseD
   const area = await osmJson(deps, env, `${env.OSM_API_ORIGIN}/api/0.6/map.json?bbox=${[box.west, box.south, box.east, box.north].map((degrees) => degrees.toFixed(7)).join(",")}`);
   const around = geometryReader(area);
   return courseAround(Number(id), area.flatMap((element): Feature[] => {
+    if (isTree(element)) {
+      const at = { lat: element.lat, lon: element.lon };
+      return isLatLon(at) ? [{ type: "node", id: element.id, tags: element.tags, ...at }] : [];
+    }
+    if (isWood(element)) return [{ type: "way", id: element.id, tags: element.tags, geometry: around.ofWay(element) }];
     if (!element.tags?.golf) return [];
     if (element.type === "way") return [{ type: "way", id: element.id, tags: element.tags, geometry: around.ofWay(element) }];
     if (element.type === "relation") return [{ type: "relation", id: element.id, tags: element.tags, members: (element.members ?? []).filter((member) => member.type === "way").map((member) => ({ role: member.role, geometry: around.ofWay(around.way(member.ref)) })) }];

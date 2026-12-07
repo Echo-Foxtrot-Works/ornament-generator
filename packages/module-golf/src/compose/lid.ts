@@ -29,6 +29,10 @@ const LINE_STOP_MM = 0.5;
 /** Water is ruled with level lines this far apart, kept this far inside its outline. */
 const WAVE_GAP_MM = 0.9;
 const WAVE_INSET_MM = 0.35;
+/** The ruling keeps this far off a tee and a line of play that lie over the water. */
+const WAVE_CLEAR_MM = 0.5;
+/** A stroke of the ruling shorter than this is a speck, and is left out. */
+const WAVE_MIN_MM = 0.7;
 /**
  * A hole of par 4 or 5 with no fairway on the map is given one: a band this
  * wide either side of its line of play, over this stretch of it. Without it
@@ -65,6 +69,9 @@ const mapHole = (hole: HoleModel, transform: Transform): HoleModel => ({
   bunkers: hole.bunkers.map((polygon) => mapPolygon(polygon, transform)),
   water: hole.water.map((polygon) => mapPolygon(polygon, transform)),
   ...(hole.rough ? { rough: hole.rough.map((polygon) => mapPolygon(polygon, transform)) } : {}),
+  ...(hole.paths ? { paths: hole.paths.map((path) => path.map(transform)) } : {}),
+  ...(hole.woods ? { woods: hole.woods.map((polygon) => mapPolygon(polygon, transform)) } : {}),
+  ...(hole.trees ? { trees: hole.trees.map(transform) } : {}),
 });
 const line = (points: Point2D[]): Polygon => ({ outer: points, holes: [] });
 /** Everything a hole is made of, hazards included: what it needs room for beside its neighbours. */
@@ -262,11 +269,12 @@ export function composeCourseLid(course: CourseModel, area: LidContext, options:
     const length = Math.hypot(ahead.x - tee.x, ahead.y - tee.y) || 1;
     const forward = { x: (ahead.x - tee.x) / length, y: (ahead.y - tee.y) / length };
     const reach = numberSize * 0.95;
-    const spots = [
-      { x: tee.x - forward.x * reach, y: tee.y - forward.y * reach },
-      { x: tee.x - forward.y * reach, y: tee.y + forward.x * reach },
-      { x: tee.x + forward.y * reach, y: tee.y - forward.x * reach },
-    ];
+    // Then the same three places half as far again: a tee on the shore of a lake has water behind it and to one side.
+    const spots = [1, 1.5].flatMap((far) => [
+      { x: tee.x - forward.x * reach * far, y: tee.y - forward.y * reach * far },
+      { x: tee.x - forward.y * reach * far, y: tee.y + forward.x * reach * far },
+      { x: tee.x + forward.y * reach * far, y: tee.y - forward.x * reach * far },
+    ]);
     const at = spots.find(free) ?? spots[0]!;
     numbers.push(at);
     // Set on its middle: a figure stands about 0.7 of the em tall.
@@ -274,6 +282,11 @@ export function composeCourseLid(course: CourseModel, area: LidContext, options:
   }
 
   const closed = (polygons: readonly Polygon[]) => rings(polygons).map((ring) => [...ring, ring[0]!]);
+  const marks = unionPolygons(
+    strokeLines(engravings.filter((engraving) => engraving.id.startsWith("play-")).flatMap((engraving) => engraving.paths), WAVE_CLEAR_MM),
+    holes.flatMap((hole) => (hole.centreline[0] ? [{ outer: circle(hole.centreline[0], TEE_DOT_MM + WAVE_CLEAR_MM, 16), holes: [] }] : [])),
+    numbers.map((at) => ({ outer: circle(at, numberSize * 0.6, 16), holes: [] })),
+  );
   const pond = polygonBounds(water);
   const levels: Point2D[][] = [];
   for (let y = pond.minY + WAVE_GAP_MM / 2; y < pond.maxY; y += WAVE_GAP_MM) levels.push([{ x: pond.minX - 1, y }, { x: pond.maxX + 1, y }]);
@@ -281,7 +294,8 @@ export function composeCourseLid(course: CourseModel, area: LidContext, options:
     { id: "fairways", kind: "line", paths: closed(fairways) },
     { id: "bunkers", kind: "line", paths: closed(bunkers) },
     { id: "water", kind: "line", paths: closed(water) },
-    { id: "water-waves", kind: "line", paths: water.length ? clipLines(levels, offsetPolygons(water, -WAVE_INSET_MM)) : [] },
+    // The ruling stops short of a tee, a line of play or a number that lies over the water, so each can be read.
+    { id: "water-waves", kind: "line", paths: water.length ? clipLines(levels, clipPolygons(offsetPolygons(water, -WAVE_INSET_MM), marks, "difference")).filter((wave) => Math.abs(wave.at(-1)!.x - wave[0]!.x) >= WAVE_MIN_MM) : [] },
     // Solid, so the eye finds where each hole ends.
     { id: "greens", kind: "fill", paths: rings(greens) },
   ];
