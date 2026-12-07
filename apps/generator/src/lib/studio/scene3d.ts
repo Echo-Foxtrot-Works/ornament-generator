@@ -2,7 +2,7 @@ import type { OrnamentPlan, PlanPiece, Polygon } from "@ornaments/core";
 import { polygonBounds } from "@ornaments/core";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { FALLBACK_COLOUR, inkFor, type Palette } from "#lib/studio/palette.ts";
+import { BURNT_EDGE_COLOUR, FALLBACK_COLOUR, inkFor, type Palette } from "#lib/studio/palette.ts";
 
 const LEVEL: Record<PlanPiece["layer"], number> = { back: 0, frame: 1, accent: 2, rim: 3, crown: 4 };
 /** Canvas pixels per millimetre for the engraving drawn on each piece. */
@@ -118,9 +118,10 @@ export function createScene(host: HTMLElement): Scene3D {
     stack.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       (object.geometry as THREE.BufferGeometry).dispose();
-      const material = object.material as THREE.MeshBasicMaterial;
-      material.map?.dispose();
-      material.dispose();
+      for (const material of [object.material].flat() as THREE.MeshBasicMaterial[]) {
+        material.map?.dispose();
+        material.dispose();
+      }
     });
     stack.clear();
   };
@@ -163,7 +164,12 @@ export function createScene(host: HTMLElement): Scene3D {
         const z = LEVEL[piece.layer] * thicknessMm;
         const body = new THREE.Mesh(
           new THREE.ExtrudeGeometry(piece.polygons.map(shapeOf), { depth: thicknessMm, bevelEnabled: false, curveSegments: 1 }),
-          new THREE.MeshStandardMaterial({ color: palette.materials[piece.material] ?? FALLBACK_COLOUR, roughness: 0.85 }),
+          // An extrusion keeps its two faces and its walls apart (material 0 and 1). The walls, outline and holes
+          // alike, are where the laser cut: charred and matt, whatever colour the faces are.
+          [
+            new THREE.MeshStandardMaterial({ color: palette.materials[piece.material] ?? FALLBACK_COLOUR, roughness: 0.85 }),
+            new THREE.MeshStandardMaterial({ color: BURNT_EDGE_COLOUR, roughness: 1, metalness: 0 }),
+          ],
         );
         body.position.z = z;
         stack.add(body);
