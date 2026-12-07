@@ -11,6 +11,9 @@ export const HOLES_LEFT_OUT_MESSAGE = "This club has {count} holes mapped; the f
 
 const YARDS_PER_METRE = 1.0936;
 const MAX_HOLES = 36;
+/** Past a full round, holes come in nines: 27 or 36. */
+const ROUND = 18;
+const NINE = 9;
 /**
  * How far a feature may be from a hole and still belong to it, in metres. A
  * tee is measured from its centre to the start of the hole's line, a green
@@ -320,7 +323,11 @@ export function parseOsmCourse(raw: unknown, fallbackName: string): CourseModel 
 
   numberHoles(drafts);
   const holes = drafts.map((draft) => draft.hole).sort((a, b) => a.number - b.number);
-  const shown = holes.slice(0, MAX_HOLES);
+  // A club maps a nineteenth hole now and then: a bye hole to settle a bet, or a practice hole, given the
+  // next number and often no par. It is no part of the round, and with it a card adds up ten holes going out.
+  // So past eighteen only whole nines count: 19 to 26 holes are a course of 18, 28 to 35 one of 27.
+  const whole = holes.length > ROUND ? Math.floor(holes.length / NINE) * NINE : holes.length;
+  const shown = holes.slice(0, Math.min(MAX_HOLES, whole));
 
   const named = elements.find((element) => element.tags?.leisure === "golf_course" && element.tags.name)?.tags?.name;
   return {

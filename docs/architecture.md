@@ -62,6 +62,33 @@ Text never leaves core as text. `planOrnament` sets each caption in Lora (`packa
 
 Kerf is not part of the plan. `ornamentSvg` applies it at export: outer edges move out by half the kerf and holes move in, so an inlay and its pocket fit. Within each piece the file lists engraving first, then holes, then the outer edge, so nothing is cut free before the work inside it is done. Every shape sits directly in its piece's one root group, as Atomm's grouping spec prefers. The paths of one `fill` engraving are read together by the even-odd rule, so a ring is a ring.
 
+## The box
+
+A set is kept in a box cut from the same sheets (`packages/core/src/box/box.ts`). Core builds it and knows nothing about what is in it beyond its size; a module may draw on the lid.
+
+```
+planned set ──▶ boxContents ──▶ boxLayout ──▶ module.lid(data, params, layout.art) ──▶ planBox ──▶ BoxPlan
+```
+
+- **`boxContents`** measures the planned ornaments themselves, hanger and overhanging plaque included, and how many layers thick one is.
+- **`boxLayout`** decides the sizes before any piece is drawn. Ornaments lie flat in stacks, side by side in one row; a stack taller than 100 mm is split, so 18 ornaments of three 3 mm layers are two stacks of nine. It also says how large the area of the lid is that a module may draw on.
+- **`planBox`** draws the pieces. Base and four walls meet in finger joints; a divider stands between two stacks, held by a tab through the base and one through each long wall. A test samples the whole shell and checks that every point of it belongs to exactly one piece. Kerf is left to the export, as for ornaments, which is what makes the joints tight.
+- **The lid** lifts off and is three layers: a lip that drops inside the walls, a plate that carries the artwork, and a rim glued on it like a picture frame, with the set's name engraved along its foot. A scored line runs just inside the rim.
+
+A box piece is a `PlanPiece` with a `pose` saying where it stands in the assembled box, so the previews, `pieceGroup` and the sheets treat it like any other piece. It joins the set's material sheets with each panel packed on its own (`SheetEntry.separate`), and has files of its own under `box/`.
+
+`LidArtwork` is what a module returns from the optional `lid`: areas to colour by hand, engravings, and the palette keys the box should wear, so it is cut from the ornaments' stock. Core trims all of it to the area. A module without `lid` gets the name and the line.
+
+### The course on the lid
+
+`composeCourseLid` (`packages/module-golf/src/compose/lid.ts`) draws the whole course as a course guide does, in engraving alone: nothing on the box is dyed or coloured. A fairway is a scored outline, a green a solid engraved dot, water an outline ruled across with level lines, a bunker large enough to show a small outline, and none touches another. Each tee is a dot with the hole's number beside it, and the line of play runs from the tee to where the fairway starts. A green is drawn at least 1.5 mm in radius, since at this scale it would be a speck. A par 4 or 5 with no fairway on the map, which is common, is given a band 28 m wide along the middle of its line, so it has a shape like its neighbours; a par 3 stays a line and a green.
+
+A course about as wide as it is long leaves the ends of a long lid bare, and its scorecard goes there: hole, par and (with Show yardage on, and a length known for every hole) yards, the first half of the holes at the left and the rest at the right, each over a total. It is added only when the map beside it is still at least nine tenths the size it would be alone, so a course that fills the lid keeps the lid. The card's words (Hole, Par, Out, In) are artwork and stay English. The module returns no `paints`; core still takes them, for a module that wants them.
+
+A mapped course is drawn where it lies, north at the top, or turned a quarter when that draws it at least a quarter larger. An invented course has no ground to lie on: each of its holes is on a plane of its own (`CourseModel.separate`). `routedHoles` lays them side by side, played out and back in turn so each tee stands by the green before it, in one to three rows, and the arrangement that draws largest on the lid is used.
+
+The whole box is plain wood, undyed: every piece wears `frame`, the stock the fairway pieces are cut from, so it shares their sheets. The rim reads against the lid by its height and its edge, not by colour.
+
 ## How a golf hole becomes an ornament
 
 `packages/module-golf/src/compose/` does this in two steps.
@@ -96,6 +123,7 @@ The hole is fitted to the room above the plaque and drawn smaller, in steps, unt
 - A fairway is matched by its outline, not its centre, so a dogleg mapped as a straight line keeps its curved fairway.
 - An outline mapped as a multipolygon in several ways is joined into rings.
 - A club with repeated hole numbers (27 or 36 holes in loops) is numbered loop by loop. More than 36 holes are cut to the first 36, and `CourseModel.notice` says so; the studio shows it.
+- Past eighteen, only whole nines count. A nineteenth hole on the map is a bye or practice hole, not part of the round, so 19 to 26 holes are read as 18 and 28 to 35 as 27, with the same notice. Courses of fewer than 18 keep every hole: twelve-hole courses exist.
 - A hole with no green mapped gets a stand-in. A course with no `golf=hole` lines cannot be built, and the parser says so; many courses are mapped only as an outline.
 - The reverse also happens: holes mapped and no outline. The course API finds such a course by the place that carries its name and hands over the run of holes around one of them (`hole/<id>`); the parser reads it like any other.
 
@@ -112,12 +140,13 @@ The data arrives through the course API (`workers/course-api`, see its README): 
 | --- | --- |
 | `packages/core/src/module/` | The `OrnamentModule` contract, parameter schema helpers, the registry |
 | `packages/core/src/geometry/` | Polygon booleans, offsets and line clipping (Clipper, on a 0.1 µm grid); basic shapes and measures |
+| `packages/core/src/box/` | `boxContents`, `boxLayout` and `planBox`: the box a set is kept in (see The box) |
 | `packages/core/src/ornament/` | `buildFrame` (body, hanger, ring, window per shape: disc, bauble, hexagon, shield, and the arch, a round-topped tablet; the disc is the default) and `planOrnament` (design to pieces) |
 | `packages/core/src/text/` | `outlineText` and `textWidth`: captions as letter outlines, from baked Lora glyph data (OFL; see `lora/README.md`) |
 | `packages/core/src/project/` | `ProjectConfigV1`: the versioned saved-project shape |
 | `packages/core/src/export/` | `ornamentSvg` (one ornament's pieces in a row), `materialSheets` (a set sorted onto stock by material), `exportPackage` (the files of a full-set download), SVG primitives, Atomm's processing colours |
 | `packages/module-golf/src/source/` | Where holes come from: `procedural.ts` draws a course from a seed, `osm.ts` reads a real one |
-| `packages/module-golf/src/compose/` | `fitHole`, `composeCutInHole` and the unused `composeHole` (see above) |
+| `packages/module-golf/src/compose/` | `fitHole`, `composeCutInHole` and the unused `composeHole` (see above); `composeCourseLid`, the course on the lid of the box |
 | `workers/course-api/` | Cloudflare Worker: course search and layout, cached |
 | `apps/generator/src/lib/modules.ts` | The registry of modules this build ships |
 | `apps/generator/src/lib/studio/` | The studio: `studio.svelte.ts` holds the state, `Studio.svelte` the layout, `ParamCards.svelte` the controls built from the module's schema, `OrnamentPreview.svelte` the assembled view |
@@ -138,11 +167,13 @@ The studio is Atomm's layout 3 everywhere, standalone included: one interface to
 
 | Region | Holds |
 | --- | --- |
-| Lead rail | How the set is chosen: the module's `lookup` parameters (course search) and a tile for every ornament of the set |
+| Lead rail | How the set is chosen: the module's `lookup` parameters (course search), a tile for every ornament of the set, and after them one for the box |
 | Canvas | 2D design (the assembled ornament), 3D preview, Export (the file Open in Studio sends). View tabs top-centre, Tips top-end, zoom bottom-start, and nothing else. A loading course shows a progress block with Cancel here |
-| Parameters rail | Property cards: the frame, the module's other parameters built from its schema, the sheet size for a full set, the selected ornament's facts, and in the Export view the files. A mm / inch toggle (display only) and Reset in the header; export pinned in the footer |
+| Parameters rail | Property cards: the frame, the module's other parameters built from its schema, the sheet size for a full set, the box (whether to cut one, and what it comes to), the selected ornament's facts, and in the Export view the files. A mm / inch toggle (display only) and Reset in the header; export pinned in the footer |
 
 `apps/generator/src/lib/atomm/atomm-design.css` is the platform's stylesheet, scoped under `.atomm-workbench`. It is vendored: re-sync it from the template rather than editing it. The studio's own rules are in `lib/studio/studio.css` and use the platform's tokens.
+
+With the box's tile selected the three views show the box: its lid from above, the box in 3D with the lid lifted, and its cut file. The box is planned from the whole set, so it appears once the last ornament is planned. Whether a box is wanted is saved in the project (`box.include`; a project saved before there was one reads as the default, which is yes).
 
 The 3D preview (`lib/studio/scene3d.ts`) extrudes each piece to the sheet thickness at its layer's height and draws its scoring and engraving, captions included, onto a texture on its top face. three.js loads only when the view is opened. It renders when something changes and has no loop.
 
@@ -176,18 +207,22 @@ The translations were written by a language model and have not been read by nati
 
 ## Status
 
-In place: the workspace, the module contract and registry, project config, five frame shapes, the stack planner (ring and plates), SVG export per ornament and per material sheet, the full-set package, a golf module with invented and real courses, the course API Worker, and the studio in Atomm's layout with 2D, 3D and Export views, Tips, course search and the platform export hook.
+In place: the workspace, the module contract and registry, project config, five frame shapes, the stack planner (ring and plates), a box for the set with the module's artwork on its lid, SVG export per ornament and per material sheet, the full-set package, a golf module with invented and real courses, the course API Worker, and the studio in Atomm's layout with 2D, 3D and Export views, Tips, course search and the platform export hook.
 
 ### Exporting a set
 
 `materialSheets` sorts every piece of a set onto sheets of the given stock size, one material per sheet, so each colour is cut once. The pieces of one ornament that share a material stay together as a cluster; a cluster of loose pieces carries its ornament's number, scored in seven-segment digits, because bunkers from different holes look alike once cut. Packing is by rows, tallest first. A piece larger than the stock gets an enlarged sheet marked `oversized`, and the studio and the README say so.
 
-`exportPackage` returns the files as text (README, attribution, project, a file per ornament, the sheets); the app zips them.
+`exportPackage` returns the files as text (README, attribution, project, a file per ornament, the sheets, and the box's own sheets under `box/`); the app zips them. Open in Studio, with the box on the canvas, sends the box as one file with its panels in rows as wide as the stock.
 
 The build writes `licenses.txt` beside the site (`scripts/write-third-party-licenses.mjs`): the licence text of every package bundled into the studio and of the Lora typeface. The studio links to it under the data credit.
 
 Known gaps in what is built:
 
+- The box has not been cut either. Whether 0.3 mm round the lid's lip is the right play, how the finger joints fit at the kerf given, and whether lines 0.9 mm apart on water read as ruling or burn into one patch, all need a test cut.
+- Stacks stand in one row, four at most, so a set of 36 or a thick sheet makes a box wider than most stock; the studio says when a panel does not fit. The sheets do not turn a panel to make it fit.
+- A hole's number on the lid goes behind its tee, or beside it when that spot is taken; on a tightly routed course two can still land close together or on another hole's fairway.
+- The box as one file (Open in Studio) is longer than a machine bed; the files under `box/` are the ones sized to the stock.
 - Nothing has been cut in this design yet. How the plaque's overhanging corners survive handling, how a large engraved ground looks on the chosen stock, whether marker ink stays inside a scored line, and how the dyes read, all need a test cut.
 - The line along the rim is a few millimetres tall at 90 mm and smaller for a long course name; nothing warns when it becomes too small to engrave. It is artwork to the planner, so a character the typeface lacks is dropped from it without the `missing-glyphs` warning.
 - The `plates` stack, the `rim` and `crown` layers and `attach: "open"` are in core and tested, but no module uses them now: the golf module went back to building up.

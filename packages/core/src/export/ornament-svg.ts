@@ -11,6 +11,11 @@ export interface OrnamentSvgOptions {
   gapMm?: number;
   /** A credit the data's licence requires, written into the file as its description. */
   credit?: string;
+  /**
+   * The width at which the row of pieces starts again underneath: for a box,
+   * whose panels in one row would be a metre wide. Unset, there is one row.
+   */
+  wrapMm?: number;
 }
 
 const STROKE_MM = 0.1;
@@ -64,18 +69,29 @@ export function pieceGroup(piece: PlanPiece, kerfMm: number, dx: number, dy: num
  * lie side by side, never inside one another, so cutting one free leaves the
  * others held by the sheet.
  */
-export function ornamentSvg(plan: OrnamentPlan, options: OrnamentSvgOptions): string {
+export function ornamentSvg(plan: Pick<OrnamentPlan, "pieces">, options: OrnamentSvgOptions): string {
   const gap = options.gapMm ?? 3;
   let cursor = gap;
-  let height = 0;
+  let top = gap;
+  let rowHeight = 0;
+  let widest = 0;
   const names = uniqueNames();
   const groups = plan.pieces.filter((piece) => piece.polygons.length).map((piece) => {
     const bounds = cutBounds(piece, options.kerfMm);
-    const group = pieceGroup(piece, options.kerfMm, cursor - bounds.minX, gap - bounds.minY, "", names);
-    cursor += bounds.maxX - bounds.minX + gap;
-    height = Math.max(height, bounds.maxY - bounds.minY + 2 * gap);
+    const span = bounds.maxX - bounds.minX;
+    // A piece wider than the row is long still gets a row, to itself.
+    if (options.wrapMm !== undefined && cursor > gap && cursor + span + gap > options.wrapMm) {
+      cursor = gap;
+      top += rowHeight + gap;
+      rowHeight = 0;
+    }
+    const group = pieceGroup(piece, options.kerfMm, cursor - bounds.minX, top - bounds.minY, "", names);
+    cursor += span + gap;
+    widest = Math.max(widest, cursor);
+    rowHeight = Math.max(rowHeight, bounds.maxY - bounds.minY);
     return group;
   });
-  const width = formatNumber(cursor);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${formatNumber(height)}mm" viewBox="0 0 ${width} ${formatNumber(height)}">${creditElement(options.credit)}${groups.join("")}</svg>`;
+  const width = formatNumber(Math.max(widest, gap));
+  const height = formatNumber(groups.length ? top + rowHeight + gap : 0);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${height}mm" viewBox="0 0 ${width} ${height}">${creditElement(options.credit)}${groups.join("")}</svg>`;
 }

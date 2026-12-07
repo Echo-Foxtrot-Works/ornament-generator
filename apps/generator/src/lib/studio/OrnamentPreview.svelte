@@ -2,7 +2,8 @@
   import { pathData, polygonBounds, type OrnamentPlan } from "@ornaments/core";
   import { FALLBACK_COLOUR, inkFor, type Palette } from "#lib/studio/palette.ts";
 
-  let { plan, palette, label }: { plan: OrnamentPlan; palette: Palette; label: string } = $props();
+  // Anything made of planned pieces lying on one another: an ornament, or the lid of the set's box.
+  let { plan, palette, label }: { plan: Pick<OrnamentPlan, "pieces">; palette: Palette; label: string } = $props();
 
   const DEPTH: Record<string, number> = { back: 0, frame: 1, accent: 2, rim: 3, crown: 4 };
   const PAD = 4;
@@ -13,7 +14,7 @@
   const pieces = $derived([...plan.pieces].sort((a, b) => (DEPTH[a.layer] ?? 0) - (DEPTH[b.layer] ?? 0)));
 </script>
 
-<!-- The assembled ornament seen from the front. Each piece casts a small shadow on what is under it. -->
+<!-- The assembled ornament seen from the front, or the lid from above. Each piece casts a small shadow on what is under it. -->
 <svg viewBox="{bounds.minX - PAD} {bounds.minY - PAD} {bounds.maxX - bounds.minX + 2 * PAD} {bounds.maxY - bounds.minY + 2 * PAD}" role="img" aria-label={label}>
   {#each pieces as piece (piece.id)}
     {@const ink = inkFor(palette, piece)}

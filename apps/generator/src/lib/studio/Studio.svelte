@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { CUT, ENGRAVE_FILL, materialSheets, ornamentSvg, paramFields, SCORE, type ItemRef, type LookupField, type OrnamentPlan, type PlanWarning, type SetEntry } from "@ornaments/core";
+  import { boxEntry, CUT, cutBounds, ENGRAVE_FILL, materialSheets, ornamentSvg, paramFields, SCORE, type ItemRef, type LookupField, type OrnamentPlan, type PlanPiece, type PlanWarning, type SetEntry } from "@ornaments/core";
   import { onMount, tick, untrack } from "svelte";
   import "#lib/atomm/atomm-design.css";
   import "#lib/studio/studio.css";
   import { connectAtomm } from "#lib/atomm/atomm-bridge.ts";
-  import { atommExport, downloadFiles, studioFilename } from "#lib/atomm/export.ts";
+  import { atommExport, boxSvg, downloadFiles, studioFilename } from "#lib/atomm/export.ts";
   import { t, tm } from "#lib/i18n/i18n.ts";
   import Alert from "#lib/studio/Alert.svelte";
   import { download, svgBlob, zipBlob } from "#lib/studio/download.ts";
@@ -121,8 +121,9 @@
   let setList = $state<HTMLDivElement>();
   async function selectByKey(event: KeyboardEvent & { currentTarget: HTMLElement }) {
     const items = studio.items;
-    const index = items.findIndex((item) => item.id === studio.selected?.id);
-    const last = items.length - 1;
+    // The box, when there is one, is the tile after the last ornament.
+    const index = studio.boxShown ? items.length : items.findIndex((item) => item.id === studio.selected?.id);
+    const last = items.length - (studio.box.include ? 0 : 1);
     if (index < 0) return;
     const forward = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
     const row = (position: number) => Math.floor(position / SET_COLUMNS);
@@ -136,19 +137,39 @@
     else if (event.key === "End") next = last;
     else return;
     event.preventDefault();
-    const target = items[Math.min(last, Math.max(0, next))];
-    if (!target || target.id === studio.selected?.id) return;
-    studio.selectedId = target.id;
+    const to = Math.min(last, Math.max(0, next));
+    if (to === index) return;
+    const target = items[to];
+    if (target) studio.select(target.id);
+    else studio.selectBox();
     await tick();
     setList?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
   }
 
   const lookups = $derived(paramFields(studio.module.params).filter((entry): entry is [string, LookupField] => entry[1].kind === "lookup"));
-  const cutSheet = $derived(studio.current ? ornamentSvg(studio.current, { kerfMm: studio.frame.kerfMm, credit: studio.attribution }) : undefined);
-  const cutSheetUrl = $derived(cutSheet ? `data:image/svg+xml,${encodeURIComponent(cutSheet)}` : undefined);
   const looseCount = $derived(studio.current?.pieces.filter((piece) => piece.kind === "loose").length ?? 0);
   const entries = $derived(planned && planned.items === studio.items ? planned.entries : undefined);
-  const sheets = $derived(entries ? materialSheets(entries, { kerfMm: studio.frame.kerfMm, sheetWidthMm: studio.sheet.widthMm, sheetHeightMm: studio.sheet.heightMm }) : undefined);
+  // The box is sized from every ornament of the set, so it arrives with the last of them.
+  const box = $derived(entries ? studio.planBox(entries) : undefined);
+  /** What the canvas shows flat: the selected ornament, or the lid of the box. */
+  const shown = $derived(studio.boxShown ? (box ? { pieces: box.lid } : undefined) : studio.current);
+  const shownLabel = $derived(studio.boxShown ? t("box.name") : selectedLabel);
+  /** How many pieces the file for what is shown holds. */
+  const shownPieces = $derived(studio.boxShown ? (box?.pieces.length ?? 0) : (studio.current?.pieces.length ?? 0));
+  const ornamentSheet = $derived(studio.current ? ornamentSvg(studio.current, { kerfMm: studio.frame.kerfMm, credit: studio.attribution }) : undefined);
+  const dataUrl = (svg: string | undefined) => (svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : undefined);
+  const cutSheet = $derived(studio.boxShown ? (box ? boxSvg(studio, box) : undefined) : ornamentSheet);
+  const cutSheetUrl = $derived(dataUrl(cutSheet));
+  const sheets = $derived(entries ? materialSheets([...entries, ...(box ? [boxEntry(box)] : [])], { kerfMm: studio.frame.kerfMm, sheetWidthMm: studio.sheet.widthMm, sheetHeightMm: studio.sheet.heightMm }) : undefined);
+  /** Whether any of these pieces is larger than the stock, inside the border the sheets keep clear. */
+  const SHEET_MARGIN_MM = 3;
+  const tooLarge = (pieces: readonly PlanPiece[]) => pieces.some((piece) => {
+    if (!piece.polygons.length) return false;
+    const bounds = cutBounds(piece, studio.frame.kerfMm);
+    return bounds.maxX - bounds.minX > studio.sheet.widthMm - 2 * SHEET_MARGIN_MM || bounds.maxY - bounds.minY > studio.sheet.heightMm - 2 * SHEET_MARGIN_MM;
+  });
+  const oversized = $derived(entries ? tooLarge(entries.flatMap((entry) => entry.plan.pieces)) : false);
+  const boxOversized = $derived(box ? tooLarge(box.pieces) : false);
   // Only the Export view lists the files, so only it pays for building them.
   const files = $derived(view === "export" && entries ? downloadFiles(studio, entries) : undefined);
 
@@ -267,8 +288,8 @@
     const slow = window.setTimeout(() => (platformSlow = true), 8_000);
     const disconnect = connectAtomm(
       (intent) => {
-        exportedItem = selectedLabel;
-        return atommExport(studio, intent);
+        exportedItem = shownLabel;
+        return atommExport(studio, intent, box);
       },
       () => (platformReady = true),
       (update) => {
@@ -330,13 +351,20 @@
             <div bind:this={setList} class="thumb-grid-sm" role="listbox" aria-labelledby="set-heading">
               {#each studio.items as item (item.id)}
                 {@const plan = thumbnails[item.id]}
-                {@const selected = item.id === studio.selected?.id}
-                <button type="button" class="thumb thumb-sm" role="option" aria-selected={selected} tabindex={selected ? 0 : -1} onclick={() => (studio.selectedId = item.id)} onkeydown={selectByKey}>
+                {@const selected = !studio.boxShown && item.id === studio.selected?.id}
+                <button type="button" class="thumb thumb-sm" role="option" aria-selected={selected} tabindex={selected ? 0 : -1} onclick={() => studio.select(item.id)} onkeydown={selectByKey}>
                   <!-- The picture is decoration: the label names the hole. -->
                   <span class="thumb-card" aria-hidden="true">{#if plan}<OrnamentPreview {plan} palette={studio.palette} label="" />{/if}</span>
                   <span class="thumb-label">{itemLabel(item)}</span>
                 </button>
               {/each}
+              <!-- The box the set is kept in: one more thing to look at and to cut, after the last ornament. -->
+              {#if studio.box.include && studio.items.length}
+                <button type="button" class="thumb thumb-sm" role="option" aria-selected={studio.boxShown} tabindex={studio.boxShown ? 0 : -1} onclick={() => studio.selectBox()} onkeydown={selectByKey}>
+                  <span class="thumb-card" aria-hidden="true">{#if box}<OrnamentPreview plan={{ pieces: box.lid }} palette={studio.palette} label="" />{/if}</span>
+                  <span class="thumb-label">{t("box.name")}</span>
+                </button>
+              {/if}
             </div>
           </div>
           {#if studio.attribution}<p class="rail-credit">{label(studio.attribution)}</p>{/if}
@@ -349,22 +377,24 @@
     </aside>
 
     <main bind:this={canvas} class="gen-canvas" aria-label={t("canvas.label")}>
-      {#if view === "3d" && studio.current && studio.selected}
+      {#if view === "3d" && studio.boxShown && box}
+        <Preview3D bind:this={scene} {box} palette={studio.palette} thicknessMm={studio.frame.thicknessMm} label={t("canvas.box3d")} />
+      {:else if view === "3d" && !studio.boxShown && studio.current && studio.selected}
         <Preview3D bind:this={scene} plan={studio.current} palette={studio.palette} thicknessMm={studio.frame.thicknessMm} label={t("canvas.threeD", { item: selectedLabel })} />
       {:else}
         <!-- Panning is a pointer convenience; the zoom buttons do the same job from the keyboard. -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="gen-canvas-stage" data-panning={panning ? "" : undefined} use:gestures onpointerdown={startPan} onpointermove={movePan} onpointerup={endPan} onpointercancel={endPan}>
-          {#if studio.current && studio.selected}
+          {#if shown && studio.selected}
             <div class="artboard" style:transform="translate({pan.x}px, {pan.y}px) scale({zoom})">
-              {#if view === "2d"}
-                <OrnamentPreview plan={studio.current} palette={studio.palette} label={t("canvas.assembled", { item: selectedLabel })} />
+              {#if view === "export"}
+                <img src={cutSheetUrl} alt={studio.boxShown ? t("canvas.boxCut") : t("canvas.cutFile", { item: selectedLabel })} draggable="false" />
               {:else}
-                <img src={cutSheetUrl} alt={t("canvas.cutFile", { item: selectedLabel })} draggable="false" />
+                <OrnamentPreview plan={shown} palette={studio.palette} label={studio.boxShown ? t("canvas.boxLid") : t("canvas.assembled", { item: selectedLabel })} />
               {/if}
             </div>
           {:else}
-            <p class="gen-canvas-hint">{studio.unplannable ? t("canvas.unplannable", { item: selectedLabel }) : studio.error ? label(studio.error) : t("canvas.empty")}</p>
+            <p class="gen-canvas-hint">{studio.unplannable && !studio.boxShown ? t("canvas.unplannable", { item: selectedLabel }) : studio.error ? label(studio.error) : t("canvas.empty")}</p>
           {/if}
         </div>
       {/if}
@@ -428,21 +458,22 @@
       </div>
       <div class="gen-rail-scroll">
         <div class="gen-params-content">
-          <ParamCards {studio} sheetCount={sheets?.length} oversized={sheets?.some((sheet) => sheet.oversized) ?? false} />
+          <ParamCards {studio} {box} sheetCount={sheets?.length} {oversized} {boxOversized} />
           <!-- What the settings come to: derived results sit in cards at the bottom of the stack, not on the canvas. -->
-          {#if studio.selected && studio.current}
+          {#if studio.selected && shown}
             <PropCard id="card-selected" title={t("card.selected")}>
-              <div class="field-row"><span class="field-label">{selectedLabel}</span></div>
-              <div class="field-row"><span class="field-label">{t("field.pieces")}</span><span class="value">{studio.current.pieces.length}</span></div>
-              <div class="field-row"><span class="field-label">{t("field.loose")}</span><span class="value">{looseCount}</span></div>
+              <div class="field-row"><span class="field-label">{shownLabel}</span></div>
+              <div class="field-row"><span class="field-label">{t("field.pieces")}</span><span class="value">{shownPieces}</span></div>
+              <!-- Nothing small is glued onto the box. -->
+              {#if !studio.boxShown}<div class="field-row"><span class="field-label">{t("field.loose")}</span><span class="value">{looseCount}</span></div>{/if}
             </PropCard>
           {/if}
-          {#each studio.current?.warnings ?? [] as warning (warning.message)}
+          {#each (studio.boxShown ? box?.warnings : studio.current?.warnings) ?? [] as warning (warning.message)}
             <Alert kind="warning">{warningText(warning)}</Alert>
           {/each}
           {#if view === "export" && studio.selected}
             <PropCard id="card-files" title={t("card.files")}>
-              <p class="card-note">{t("export.studioFile", { file: studioFilename(studio), item: selectedLabel, count: studio.current?.pieces.length ?? 0 })}</p>
+              <p class="card-note">{t("export.studioFile", { file: studioFilename(studio), item: shownLabel, count: shownPieces })}</p>
               <p class="card-note legend"><i class="line" style:color={CUT}></i>{t("export.legendCut")} <i class="line" style:color={SCORE}></i>{t("export.legendScore")} <i style:background={ENGRAVE_FILL}></i>{t("export.legendEngrave")}</p>
               {#if files}
                 <p class="card-note">{t("export.files", { files: files.length, count: studio.items.length })}</p>
@@ -461,7 +492,7 @@
         <div data-atomm-export-button>
           {#if !onPlatform}<button type="button" class="btn btn-primary btn-block" onclick={downloadSet} disabled={!studio.settled || !studio.items.length}>{t("export.set")}</button>{/if}
         </div>
-        {#if !onPlatform}<button type="button" class="btn btn-secondary btn-block" onclick={downloadOrnament} disabled={!studio.settled || !cutSheet}>{t("export.one")}</button>{/if}
+        {#if !onPlatform}<button type="button" class="btn btn-secondary btn-block" onclick={downloadOrnament} disabled={!studio.settled || !cutSheet}>{t(studio.boxShown ? "export.box" : "export.one")}</button>{/if}
         {#if exportNote}<p class="export-note" role="status" aria-live="polite">{exportNote}</p>{/if}
       </div>
     </aside>
@@ -469,5 +500,6 @@
   </div>
   <!-- Outside the app region, whose container query would otherwise be what a fixed box is placed against. -->
   <ZoomMenu id="zoom-levels" trigger={zoomTrigger} levels={ZOOM.levels} bind:open={zoomOpen} onpick={(level) => (zoom = clampZoom(level))} />
-  <Tips bind:this={tips} plan={studio.current} palette={studio.palette} cutSheet={cutSheetUrl} onclose={() => tipsButton.focus()} />
+  <!-- The tips are about the ornaments, whatever the canvas shows: their pictures are the selected ornament's. -->
+  <Tips bind:this={tips} plan={studio.current} lid={box ? { pieces: box.lid } : undefined} palette={studio.palette} cutSheet={dataUrl(ornamentSheet)} onclose={() => tipsButton.focus()} />
 </div>

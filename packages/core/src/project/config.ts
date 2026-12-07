@@ -29,7 +29,16 @@ export interface ProjectConfigV1 {
   moduleId: string;
   frame: FrameConfigV1;
   params: ParamValues;
+  /** The box the set is kept in. Absent in projects saved before there was one, which is read as the default. */
+  box?: BoxConfigV1;
 }
+
+export interface BoxConfigV1 {
+  /** Whether a box is cut with the set. */
+  include: boolean;
+}
+
+export const DEFAULT_BOX: BoxConfigV1 = { include: true };
 
 export const FRAME_LIMITS = {
   sizeMm: { min: 50, max: 150, default: 90 },
@@ -86,5 +95,6 @@ export function parseProjectConfig(raw: unknown): ProjectConfigV1 {
     moduleId: source.moduleId,
     frame: parseFrame(source.frame),
     params: Object.fromEntries(Object.entries(record(source.params)).filter((entry): entry is [string, ParamValue] => isParamValue(entry[1]))),
+    ...(typeof record(source.box).include === "boolean" ? { box: { include: record(source.box).include as boolean } } : {}),
   };
 }
