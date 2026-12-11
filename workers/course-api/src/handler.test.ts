@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { handle, type Deps, type Env } from "./handler.ts";
 
 const env: Env = {
-  ALLOWED_ORIGINS: "http://localhost:5283, https://www.atomm.com",
-  ALLOWED_ORIGIN_SUFFIXES: ".atomm.com",
   NOMINATIM_ORIGIN: "https://nominatim.test",
   OVERPASS_URLS: "https://overpass.test/api/interpreter, https://mirror.test/api/interpreter",
   OSM_API_ORIGIN: "https://osm.test",
@@ -580,29 +578,12 @@ describe("course", () => {
 describe("access", () => {
   const { deps } = world(() => Response.json([]));
 
-  it.each([
-    ["http://localhost:5283", true],
-    ["https://www.atomm.com", true],
-    ["https://studio.atomm.com", true],
-    ["https://a.b.atomm.com", true],
-    ["http://studio.atomm.com", false],
-    // The suffix names hosts on the default https port, not other services on them.
-    ["https://studio.atomm.com:8443", false],
-    ["https://www.atomm.com:8443", false],
-    ["https://studio.atomm.com:443", false],
-    ["https://studio.atomm.com/", false],
-    ["https://user@studio.atomm.com", false],
-    ["https://atomm.com", false],
-    ["https://studio.atomm.com.", false],
-    ["https://notatomm.com", false],
-    ["null", false],
-    ["https://evil-atomm.com.example", false],
-    ["https://example.com", false],
-    ["not a url", false],
-  ])("origin %s allowed: %s", async (origin, allowed) => {
-    const response = await handle(get("/health", { origin }), env, deps);
-    expect(response.headers.get("access-control-allow-origin")).toBe(allowed ? origin : null);
-    expect(response.headers.get("vary")).toBe("Origin");
+  // Any page may read: the Atomm package is framed from hosts we cannot list (a reviewer's sandbox, local debug).
+  it.each(["https://golf-course-ornaments.generator.atommapps.com", "https://review.example", "http://localhost", "null", undefined])("lets a page from %s read the answer", async (origin) => {
+    for (const path of ["/health", "/v1/courses/search?q=pine+hollow", "/v1/other"]) {
+      const response = await handle(get(path, origin ? { origin } : {}), env, deps);
+      expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    }
   });
 
   it("says in /health which commit it was deployed from, when the deploy named one, and never lets that be cached", async () => {
@@ -634,7 +615,8 @@ describe("access", () => {
   it("answers a preflight", async () => {
     const response = await handle(new Request("https://api.test/v1/courses/search", { method: "OPTIONS", headers: { origin: "https://www.atomm.com" } }), env, deps);
     expect(response.status).toBe(204);
-    expect(response.headers.get("access-control-allow-origin")).toBe("https://www.atomm.com");
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    expect(response.headers.get("access-control-allow-methods")).toBe("GET");
   });
 
   it("limits an IPv6 client by its /64, not by one of its addresses", async () => {

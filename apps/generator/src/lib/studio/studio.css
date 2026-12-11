@@ -10,6 +10,9 @@
   .lookup-chosen, .lookup-note, .rail-credit { margin: 0; color: var(--color-text-secondary); }
   .lookup-chosen strong { color: var(--color-text-primary); font: var(--font-12-medium); }
   .rail-credit { font: var(--font-11-regular); }
+  /* A link is a control: give it a control's height (Atomm asks for at least 24 px of click target), sized to its
+     text so the rail's empty width is not part of it. The platform's :focus-visible ring draws round the whole box. */
+  a.rail-credit { display: inline-flex; align-items: center; align-self: flex-start; min-height: var(--control-sm); }
   /* The query sits in the platform's prompt box, the one full-width text entry a lead rail has. */
   .lookup-query textarea { width: 100%; }
   /* A white button's busy mark needs a colour that shows on white; the platform's is drawn for the dark primary. */

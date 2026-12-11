@@ -17,8 +17,6 @@
  */
 
 export interface Env {
-  ALLOWED_ORIGINS: string;
-  ALLOWED_ORIGIN_SUFFIXES: string;
   NOMINATIM_ORIGIN: string;
   /** Overpass interpreter endpoints, comma-separated. All are asked at once; the first usable answer wins. */
   OVERPASS_URLS: string;
@@ -128,29 +126,16 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
   return new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, ...headers } });
 }
 
-function allowedOrigin(request: Request, env: Env): string | undefined {
-  const origin = request.headers.get("origin");
-  if (!origin) return undefined;
-  const list = (value: string) => value.split(",").map((entry) => entry.trim()).filter(Boolean);
-  if (list(env.ALLOWED_ORIGINS).includes(origin)) return origin;
-  let host: string;
-  try {
-    const url = new URL(origin);
-    // https on its default port only: a suffix names a site's public hosts, not whatever else
-    // listens on them. The header must also be exactly an origin, as a browser sends it, so
-    // nothing with a path, credentials or a spelled-out ":443" slips past the host test.
-    if (url.protocol !== "https:" || url.port !== "" || url.origin !== origin) return undefined;
-    host = url.hostname;
-  } catch {
-    return undefined;
-  }
-  return list(env.ALLOWED_ORIGIN_SUFFIXES).some((suffix) => host.endsWith(suffix)) ? origin : undefined;
-}
-
-function withCors(response: Response, origin: string | undefined): Response {
+/**
+ * Every page may read the answers. They are public map data, asked for by GET with no credentials,
+ * and the limiter in `route` is what keeps one caller from costing the rest. An allow-list of
+ * origins guarded nothing worth guarding and broke the Atomm package wherever the platform framed it
+ * from a host not on the list: a reviewer's sandbox did, and course search failed there (2026-12-11).
+ * TopoStack's map API answers its read routes the same way.
+ */
+function withCors(response: Response): Response {
   const headers = new Headers(response.headers);
-  headers.append("vary", "Origin");
-  if (origin) headers.set("access-control-allow-origin", origin);
+  headers.set("access-control-allow-origin", "*");
   return new Response(response.body, { status: response.status, headers });
 }
 
@@ -834,15 +819,14 @@ async function route(request: Request, env: Env, deps: Deps): Promise<Response> 
 }
 
 export async function handle(request: Request, env: Env, deps: Deps): Promise<Response> {
-  const origin = allowedOrigin(request, env);
   if (request.method === "OPTIONS") {
-    return withCors(new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET", "access-control-max-age": "86400" } }), origin);
+    return withCors(new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET", "access-control-max-age": "86400" } }));
   }
   try {
-    return withCors(await route(request, env, deps), origin);
+    return withCors(await route(request, env, deps));
   } catch (error) {
-    if (error instanceof HttpError) return withCors(json({ error: error.message }, error.status, { "cache-control": "no-store" }), origin);
+    if (error instanceof HttpError) return withCors(json({ error: error.message }, error.status, { "cache-control": "no-store" }));
     console.error(error);
-    return withCors(json({ error: "Something went wrong." }, 500, { "cache-control": "no-store" }), origin);
+    return withCors(json({ error: "Something went wrong." }, 500, { "cache-control": "no-store" }));
   }
 }
