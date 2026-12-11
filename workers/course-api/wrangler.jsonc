@@ -17,13 +17,6 @@
     "run_worker_first": ["/health", "/v1/*"]
   },
   "vars": {
-    // Exact origins allowed to call the API from another site's page, comma-separated.
-    // The studio itself is same-origin and needs no entry; the Atomm package does.
-    "ALLOWED_ORIGINS": "http://localhost:5283,http://127.0.0.1:5283,https://www.atomm.com",
-    // Any https origin on the default port whose host ends with one of these is allowed too.
-    // Atomm serves a published generator from <name>.generator.atommapps.com, inside a frame on
-    // www.atomm.com, so that host is the Origin its requests carry (seen on 2026-12-06).
-    "ALLOWED_ORIGIN_SUFFIXES": ".atomm.com,.generator.atommapps.com",
     "NOMINATIM_ORIGIN": "https://nominatim.openstreetmap.org",
     // All asked at once; the first usable answer wins.
     "OVERPASS_URLS": "https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter",

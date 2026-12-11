@@ -39,7 +39,7 @@ An anonymous caller must not be able to use this Worker to load volunteer-run se
 
 ## Who may call it from a page
 
-The studio on the public site is same-origin and needs nothing. Another site's page gets `access-control-allow-origin` when its `Origin` is listed exactly in `ALLOWED_ORIGINS`, or is an `https` origin on the default port whose host ends with an entry of `ALLOWED_ORIGIN_SUFFIXES`. With `.atomm.com` that means `https://studio.atomm.com` and `https://a.b.atomm.com`, but not `http://`, not `https://studio.atomm.com:8443`, and not the bare `https://atomm.com`.
+Any page. Every answer carries `access-control-allow-origin: *`: the data is public, it is read by GET without credentials, and the rate limit above is what protects the service. Until 2026-12-11 the header went only to an allow-list of origins, and Atomm's review sandbox, which frames the package from a host that was not on it, could not search. TopoStack's map API answers its read routes the same way.
 
 What search finds is what OpenStreetMap calls the course, which is not always what golfers call it (on the day this was written, Pebble Beach Golf Links was named "Us open" there).
 
@@ -91,7 +91,7 @@ The Atomm build (`VITE_SITE_ENV=atomm`) gets no `_headers`: Atomm serves that pa
 - The custom domain is declared in `wrangler.jsonc` (`routes`, `custom_domain: true`); Cloudflare creates the DNS record and certificate on deploy.
 - `UPSTREAM_USER_AGENT` names the site, as both map services ask.
 - `workers.dev` and preview URLs are off.
-- The Atomm package is a separate build that calls this origin: `VITE_COURSE_API_URL=https://ornaments.echofoxtrot.works npm run package:atomm`. `https://www.atomm.com` and `https://*.atomm.com` are in the CORS allow-list (see above).
+- The Atomm package is a separate build that calls this origin: `VITE_COURSE_API_URL=https://ornaments.echofoxtrot.works npm run package:atomm`. Any origin may read it (see above).
 
 Deploys are run by hand from a checkout. CI does not deploy.
 
