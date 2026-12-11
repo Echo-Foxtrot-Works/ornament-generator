@@ -7,6 +7,8 @@ Checked against the self-check in Atomm's [design.md](https://dev.atomm.com/desi
 1. **The Open-source licences link was 16 px high**; Atomm asks for at least 24 px of click target ([accessibility](https://dev.atomm.com/docs/design/accessibility)). It is now a control-height (28 px) box sized to its text, with the platform's focus ring round it.
 2. **Course search could not connect.** The reviewer suggested removing it. The cause was ours: the course API sent its CORS header only to an allow-list of origins (`www.atomm.com`, `*.atomm.com`, `*.generator.atommapps.com`, localhost), and the review sandbox framed the package from somewhere else, so the browser hid every answer. Checked against the live API that day: `null`, `http://localhost` and an `atommapps.com` host outside the generator subdomain all got a 200 with no CORS header. The API now answers every origin with `access-control-allow-origin: *`, as TopoStack's map API does; the per-client rate limit stays. This also makes search work in local debug, which frames from `http://localhost`.
 
+Both fixes merged in #16 and deployed the same day (commit 2a1066b): the live API then sent `access-control-allow-origin: *` to `null`, `http://localhost` and an outside `atommapps.com` host. They ship to Atomm as package 0.1.4. Search has not yet been tried inside Atomm with it.
+
 
 **A photograph of a real cut ornament.** Atomm's publish form requires one ([docs/publish](https://dev.atomm.com/docs/publish)): a submission without it is refused, and it must be a different image from the cover. Nothing has been cut yet, so this also stands for the test cut the design has never had.
 
@@ -59,7 +61,7 @@ An audit against design.md on 2026-12-06 found eight rules the studio did not me
 - Below 960 px the regions stack with the canvas first and export pinned to the bottom, with no sideways scroll: looked at once at 800 px wide, in English. Not looked at on a phone, or in a long language.
 - Keyboard-only use end to end, and a screen reader.
 - The colour-contrast of the preview palettes (they are not interface colours, but the captions are drawn in them).
-- Course search inside Atomm. The review of 2026-12-11 showed it failing there; the API now allows every origin, but search has not yet been seen working in local debug or in the uploaded package.
+- Course search inside Atomm. The review of 2026-12-11 showed it failing there; the deployed API now allows every origin, but search has not yet been seen working in local debug or in the uploaded 0.1.4 package.
 - Course search ranks poorly for some names: "pebble" returns a road, "augusta national" returns other clubs first, and places that are not courses appear when they carry a course's holes. A reviewer who types a famous name may not find it.
 - With a real course loaded, the "Holes (invented course)" and "Seed (invented course)" controls stay on screen and do nothing.
 - The platform's automatic security review: its criteria are not published. The package calls one outside host, the course API.
